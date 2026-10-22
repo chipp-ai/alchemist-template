@@ -13,20 +13,22 @@
  * 2026-10-07 (Practice Builder Kit trial tags stalled until an operator
  * terminated the idle backends).
  *
- * This lock lives in Redis (`acquireLock`, prefixed per project, with a TTL),
- * so a dead holder's lock expires by itself. A timer refreshes the TTL while
- * the tick runs, so a long tick keeps it and a crashed pod frees it within
- * `ttlSeconds`. An in-process guard also stops two overlapping calls in the
+ * This lock lives in Redis (`acquireLockToken`, prefixed per project, with a
+ * TTL), so a dead holder's lock expires by itself. A timer refreshes the TTL
+ * while the tick runs, so a long tick keeps it and a crashed pod frees it
+ * within `ttlSeconds`. Refresh and release carry this tick's owner token, so
+ * a tick that outlived its TTL can never extend or delete the lock that a
+ * peer took after it. An in-process guard also stops two overlapping calls in the
  * same process, which matters when Redis is not configured (dev, tests):
- * `acquireLock` then fails open.
+ * `acquireLockToken` then fails open.
  *
  * The lock is exclusion for budget and duplicate sends, not a correctness
- * proof: if Redis is down, `acquireLock` fails open and two pods may both
+ * proof: if Redis is down, `acquireLockToken` fails open and two pods may both
  * run a tick. Keep job work idempotent.
  */
 
 import { log } from "@/lib/logger.ts";
-import { acquireLock, refreshLock, releaseLock } from "@/lib/redis.ts";
+import { acquireLockToken, isRedisConfigured, refreshLock, releaseLock } from "@/lib/redis.ts";
 
 export type JobLockOutcome<T> = { ran: false } | { ran: true; value: T };
 
@@ -46,9 +48,21 @@ export async function withJobLock<T>(
   if (runningInProcess.has(name)) return { ran: false };
   runningInProcess.add(name);
   try {
-    if (!(await acquireLock(name, ttlSeconds))) return { ran: false };
+    const token = await acquireLockToken(name, ttlSeconds);
+    if (token === null) return { ran: false };
+    let lostWarned = false;
     const timer = setInterval(() => {
-      refreshLock(name, ttlSeconds).catch((err) => {
+      refreshLock(name, ttlSeconds, token).then((kept) => {
+        // false with Redis configured: the TTL lapsed (or Redis erred, which
+        // `refreshLock` logs itself). A peer may now run the same tick.
+        if (!kept && !lostWarned && isRedisConfigured()) {
+          lostWarned = true;
+          log.warn(
+            "job lock lost while the tick runs (a peer may run it too; keep the work idempotent)",
+            { source: "job-lock", feature: "refresh-lost", name },
+          );
+        }
+      }).catch((err) => {
         log.warn(
           "job lock refresh failed (the tick keeps running)",
           { source: "job-lock", feature: "refresh", name },
@@ -61,7 +75,7 @@ export async function withJobLock<T>(
       return { ran: true, value: await fn() };
     } finally {
       clearInterval(timer);
-      await releaseLock(name);
+      await releaseLock(name, token);
     }
   } finally {
     runningInProcess.delete(name);

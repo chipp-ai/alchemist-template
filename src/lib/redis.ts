@@ -1,5 +1,5 @@
 /**
- * Shared Redis — best-effort cache / locks / rate limits.
+ * Shared Redis: best-effort cache, locks, rate limits, idempotency.
  *
  * The platform provisions every deployed project with a REDIS_URL
  * pointing at a SHARED multi-tenant Redis. Your credentials are a
@@ -28,6 +28,17 @@
  *      REDIS_URL, so this works identically in dev, the build sandbox,
  *      and production. Without REDIS_URL every helper is a silent
  *      no-op (tests run this way).
+ *   5. Keep values SMALL: under 100 KB per value, and tens of MB for
+ *      the whole project. The shared Redis has a fixed memory budget
+ *      and evicts by LRU, so a large value pushes out your other keys.
+ *
+ * Key namespaces the helpers own (after the project prefix):
+ *   lock:<name>              acquireLock / acquireLockToken / withJobLock
+ *   ratelimit:<name>         rateLimit
+ *   apislot:<name>:<minute>  acquireApiSlot
+ *   idem:<key>               idempotencyClaim / idempotencyRelease
+ * `cacheGet`/`cacheSet`/`cached` use the key you give them as is, so do
+ * not start your own keys with one of the prefixes above.
  */
 
 import { connect, type Redis } from "redis";
@@ -182,10 +193,11 @@ export async function cacheDelete(...keys: string[]): Promise<boolean> {
 }
 
 /**
- * Locks this process holds: name -> the owner token stored as the key's
- * value. Per-process state is right here (the holder IS this process);
- * it is not a cache. `releaseLock` and `refreshLock` read it so a caller
- * never has to carry the token around.
+ * Locks this process took with `acquireLock` (the boolean form): name ->
+ * the owner token stored as the key's value. Per-process state is right
+ * here (the holder IS this process); it is not a cache. `releaseLock` and
+ * `refreshLock` read it when the caller passes no token, so old callers
+ * that never kept the token stay owner-checked.
  */
 const heldLocks = new Map<string, string>();
 
@@ -195,109 +207,177 @@ export function _heldLockTokenForTest(name: string): string | undefined {
 }
 
 /**
+ * Serializes the WATCH ... EXEC sequences on the shared connection. WATCH
+ * state belongs to the connection, and EXEC or UNWATCH clears ALL watched
+ * keys on it. Two overlapping guarded ops on the one shared client would
+ * therefore clear each other's WATCH, and the second EXEC would run with
+ * no compare at all. Plain commands (GET, SET, INCR) do not touch WATCH
+ * state, so only the guarded ops need this queue.
+ */
+let guardedTail: Promise<unknown> = Promise.resolve();
+
+/** Test seam: runs after a guarded op's compare read and before its EXEC. */
+let afterGuardedRead: ((key: string) => Promise<void>) | null = null;
+
+/** Test seam: set (or clear with null) the hook between compare and EXEC. */
+export function _setAfterGuardedReadForTest(
+  hook: ((key: string) => Promise<void>) | null,
+): void {
+  afterGuardedRead = hook;
+}
+
+/**
  * Compare-and-run: WATCH the lock key, read it, and only when it still
  * holds `token` run `mutate` inside MULTI/EXEC. EXEC returns nil when the
  * key changed under us, so a peer's fresh lock is never touched. The ACL
  * grants @transaction but not @scripting, which is why this is WATCH
  * and not a Lua script. Returns true when the mutation was applied.
  */
-async function guardedLockOp(
+function guardedLockOp(
   feature: string,
   key: string,
   token: string,
   mutate: (tx: ReturnType<Redis["tx"]>) => void,
 ): Promise<boolean> {
-  const applied = await run(feature, async (c) => {
-    await c.watch(key);
-    const current = await c.get(key);
-    if (current !== token) {
-      await c.unwatch();
-      return false;
-    }
-    const tx = c.tx();
-    mutate(tx);
-    // The batch replies are MULTI, one QUEUED per command, then EXEC. An
-    // aborted EXEC (the key changed after WATCH) is a nil reply.
-    const replies = await tx.flush();
-    const exec = replies[replies.length - 1];
-    return Array.isArray(exec) && exec.length > 0;
-  });
-  return applied === true;
+  const op = async (): Promise<boolean> => {
+    const applied = await run(feature, async (c) => {
+      await c.watch(key);
+      const current = await c.get(key);
+      if (current !== token) {
+        await c.unwatch();
+        return false;
+      }
+      if (afterGuardedRead) await afterGuardedRead(key);
+      const tx = c.tx();
+      mutate(tx);
+      // The batch replies are MULTI, one QUEUED per command, then EXEC. An
+      // aborted EXEC (the key changed after WATCH) is a nil reply.
+      const replies = await tx.flush();
+      const exec = replies[replies.length - 1];
+      return Array.isArray(exec) && exec.length > 0;
+    });
+    return applied === true;
+  };
+  // `run` never throws, so the queue never sees a rejection.
+  const result = guardedTail.then(op, op);
+  guardedTail = result;
+  return result;
 }
 
 /**
- * Best-effort distributed lock (SET NX EX) with an owner token. FAIL-OPEN:
- * returns true when Redis is unavailable -- treat the lock as a
- * de-duplication optimization, never as a correctness guarantee. For
- * claiming rows of work use Postgres `FOR UPDATE SKIP LOCKED` in one
- * transaction. Do NOT reach for a Postgres advisory lock for a cross-pod
- * scheduler: behind pgbouncer's transaction pooling a dead holder's
- * session lock is never released (see the hub CLAUDE.md, "Shared
- * Redis"). This lock's TTL is what makes a dead holder harmless, so keep
- * the TTL SHORT (a minute) and call `refreshLock` from a timer while the
- * work runs; a long TTL turns every crash, OOM kill or missed release
- * into a stall of that whole length for every pod.
+ * Take the lock `lock:<name>` (SET NX EX) and return its owner token, or
+ * null when another holder has it. Keep the token and pass it to
+ * `refreshLock` and `releaseLock`: they act only while the key still
+ * holds that token, so a holder whose TTL lapsed can never extend or
+ * delete the lock a peer took after it.
  *
- * The value is a random token owned by this acquisition. `releaseLock`
- * deletes the key only while it still holds that token, so a late
- * release after the TTL lapsed cannot delete a peer's lock.
+ * FAIL-OPEN: when Redis is unconfigured, unreachable or errors, this
+ * returns a fresh token that is stored nowhere (the work proceeds, and a
+ * later release with it is a no-op). Treat the lock as de-duplication,
+ * never as a correctness guarantee; see `acquireLock` for what to use
+ * when correctness depends on it.
+ */
+export async function acquireLockToken(
+  name: string,
+  ttlSeconds: number,
+): Promise<string | null> {
+  const token = crypto.randomUUID();
+  const client = await getClient();
+  if (!client) return token; // fail-open
+  // Wrap the reply so a nil reply (lost the NX race) is not confused
+  // with null from `run` (a Redis error, already logged).
+  const result = await run("acquire-lock", async (c) => ({
+    reply: await c.set(k(`lock:${name}`), token, {
+      ex: Math.max(1, ttlSeconds),
+      mode: "NX",
+    }),
+  }));
+  if (result === null) return token; // Redis error: fail-open
+  return result.reply === "OK" ? token : null;
+}
+
+/**
+ * Best-effort distributed lock (SET NX EX). Returns true when this call
+ * holds the lock. This boolean form remembers the owner token for this
+ * process, so `releaseLock(name)` and `refreshLock(name, ttl)` stay
+ * owner-checked without the caller keeping the token. New code can use
+ * `acquireLockToken` and pass the token on, or `withJobLock` for a job
+ * tick, which does all of this for you.
+ *
+ * FAIL-OPEN: returns true when Redis is unavailable. The lock damps
+ * duplicate work; it does not prove that only one pod runs.
+ *
+ * - For scheduler exclusion (one pod runs a tick), use `withJobLock` from
+ *   `src/lib/job-lock.ts`.
+ * - For correctness-critical uniqueness (one order per checkout, one row
+ *   per external id), use the database: a unique index, or a row lock
+ *   (`SELECT ... FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` to claim work)
+ *   inside one transaction.
+ * - NEVER use `pg_try_advisory_lock` / `pg_advisory_lock`. Behind
+ *   pgbouncer's transaction pooling a dead holder's session lock is never
+ *   released, and the scheduler stalls on every pod (see the hub
+ *   CLAUDE.md, "Shared Redis").
+ *
+ * This lock's TTL is what makes a dead holder harmless, so keep the TTL
+ * SHORT (a minute) and call `refreshLock` from a timer while the work
+ * runs; a long TTL turns every crash, OOM kill or missed release into a
+ * stall of that whole length for every pod.
  */
 export async function acquireLock(
   name: string,
   ttlSeconds: number,
 ): Promise<boolean> {
-  const client = await getClient();
-  if (!client) return true; // fail-open
-  const token = crypto.randomUUID();
-  const reply = await run("acquire-lock", (c) =>
-    c.set(k(`lock:${name}`), token, {
-      ex: Math.max(1, ttlSeconds),
-      mode: "NX",
-    }));
-  // null here means EITHER "lock held" (nil reply) or "Redis error".
-  // x/redis returns undefined-ish nil for a lost NX race and "OK" for
-  // a win; an op-level failure already logged and we fail-open.
-  if (reply === "OK") {
-    heldLocks.set(name, token);
-    return true;
+  const token = await acquireLockToken(name, ttlSeconds);
+  if (token === null) {
+    // Lost the race. A token this process may still hold for the same
+    // name stays: release and refresh compare it against the key, so a
+    // stale entry is a no-op, never a wrong delete.
+    return false;
   }
-  // Lost the race (or Redis erred). A token this process may still hold
-  // for the same name stays: release and refresh compare it against the
-  // key, so a stale entry is a no-op, never a wrong delete.
-  return false;
+  heldLocks.set(name, token);
+  return true;
 }
 
 /**
- * Extend a lock this process holds by `ttlSeconds` from now. Call it
- * from a timer while a long tick runs so the TTL can stay short. Returns
- * false when the lock is no longer ours (expired and re-taken by a peer,
- * or never held) or Redis is unavailable; the caller keeps working
- * either way, because correctness never rests on the lock.
+ * Extend a lock by `ttlSeconds` from now. Pass the token from
+ * `acquireLockToken`; without one, the token `acquireLock` remembered for
+ * this process is used. Call it from a timer while a long tick runs so
+ * the TTL can stay short. Returns false when the lock is no longer ours
+ * (expired and re-taken by a peer, or never held) or Redis is
+ * unavailable; the caller keeps working either way, because correctness
+ * never rests on the lock.
  */
-export async function refreshLock(name: string, ttlSeconds: number): Promise<boolean> {
-  const token = heldLocks.get(name);
-  if (token === undefined) return false;
+export async function refreshLock(
+  name: string,
+  ttlSeconds: number,
+  token?: string,
+): Promise<boolean> {
+  const owner = token ?? heldLocks.get(name);
+  if (owner === undefined) return false;
   return await guardedLockOp(
     "refresh-lock",
     k(`lock:${name}`),
-    token,
+    owner,
     (tx) => tx.expire(k(`lock:${name}`), Math.max(1, ttlSeconds)),
   );
 }
 
 /**
- * Release a lock taken with acquireLock. Best-effort and owner-checked:
- * the key is deleted only while it still holds our token. When the
- * shared client is in its connect cooldown (a slow op a moment ago
- * dropped it) the delete is retried once after the cooldown, so one
- * 500 ms Redis hiccup cannot leave a lock held for its whole TTL.
+ * Release a lock. Pass the token from `acquireLockToken`; without one,
+ * the token `acquireLock` remembered for this process is used.
+ * Best-effort and owner-checked: the key is deleted only while it still
+ * holds that token. When the shared client is in its connect cooldown
+ * (a slow op a moment ago dropped it) the delete is retried once after
+ * the cooldown, so one 500 ms Redis hiccup cannot leave a lock held for
+ * its whole TTL.
  */
-export async function releaseLock(name: string): Promise<void> {
-  const token = heldLocks.get(name);
-  heldLocks.delete(name);
-  if (token === undefined) return;
+export async function releaseLock(name: string, token?: string): Promise<void> {
+  const remembered = heldLocks.get(name);
+  const owner = token ?? remembered;
+  if (remembered !== undefined && remembered === owner) heldLocks.delete(name);
+  if (owner === undefined) return;
   const key = k(`lock:${name}`);
-  const attempt = () => guardedLockOp("release-lock", key, token, (tx) => tx.del(key));
+  const attempt = () => guardedLockOp("release-lock", key, owner, (tx) => tx.del(key));
   if (await attempt()) return;
   if (!isRedisConfigured()) return;
   const inCooldown = connPromise === null &&
@@ -337,6 +417,140 @@ export async function rateLimit(
     allowed: count <= opts.limit,
     remaining: Math.max(0, opts.limit - count),
   };
+}
+
+/**
+ * Loads now in flight in this process, by key. An entry lives only while
+ * its loader runs, so this is a request coalescer, not a cache.
+ */
+const inflightLoads = new Map<string, Promise<unknown>>();
+
+/**
+ * Read-through cache. Returns the cached value for `key`, or runs
+ * `loader`, stores its result for `ttlSeconds`, and returns it.
+ *
+ * Use it for an expensive or rate-limited read that many requests or pods
+ * repeat: a report, an external API lookup, a rendered fragment. Cache
+ * the data, never a permission decision.
+ *
+ * - Single-flight per process: concurrent calls for the same key in this
+ *   process share one `loader` run. Other pods may each run it once.
+ * - FAIL-OPEN to the loader: when Redis is unavailable every call runs
+ *   `loader`, so a Redis outage costs speed, never correctness.
+ * - A `loader` error goes to the caller and nothing is cached.
+ * - A null or undefined result is returned but not cached (a null read
+ *   means "miss" here).
+ * - The value must be JSON-serializable and small (under 100 KB).
+ * - Invalidate with `cacheDelete(key)`.
+ */
+export function cached<T>(
+  key: string,
+  ttlSeconds: number,
+  loader: () => Promise<T>,
+): Promise<T> {
+  const running = inflightLoads.get(key);
+  if (running) return running as Promise<T>;
+  const load = (async () => {
+    const hit = await cacheGet<T>(key);
+    if (hit !== null) return hit;
+    const value = await loader();
+    if (value !== null && value !== undefined) {
+      await cacheSet(key, value, ttlSeconds);
+    }
+    return value;
+  })();
+  inflightLoads.set(key, load);
+  const clear = () => {
+    if (inflightLoads.get(key) === load) inflightLoads.delete(key);
+  };
+  load.then(clear, clear);
+  return load;
+}
+
+const API_SLOT_WINDOW_MS = 60_000;
+
+/**
+ * Cross-pod limiter for OUTBOUND calls to a third-party API (a vendor that
+ * allows N requests per minute for your whole account). Call it before
+ * each request; it returns true when the call may go now.
+ *
+ * It counts calls in a fixed one-minute window shared by every pod
+ * (`apislot:<name>:<minute>`, INCR and EXPIRE in one MULTI). When the
+ * window is full it waits for the next window, up to `maxWaitMs`
+ * (default 10 s), and then returns false. On false, skip the call or
+ * retry later; do not call anyway, or the vendor's limit trips.
+ *
+ * Fixed windows let up to 2x `perMinute` through across a window edge.
+ * Set `perMinute` a little below the vendor limit to absorb that.
+ *
+ * FAIL-OPEN: returns true at once when Redis is unavailable, so an outage
+ * means the vendor's own 429 handling applies. Keep a retry with backoff
+ * on 429 in the API client regardless.
+ *
+ * For INBOUND abuse damping (signups, logins), use `rateLimit` instead:
+ * it answers at once and never waits.
+ */
+export async function acquireApiSlot(
+  name: string,
+  perMinute: number,
+  opts: { maxWaitMs?: number } = {},
+): Promise<boolean> {
+  const maxWaitMs = Math.max(0, opts.maxWaitMs ?? 10_000);
+  const deadline = Date.now() + maxWaitMs;
+  while (true) {
+    const now = Date.now();
+    const windowIndex = Math.floor(now / API_SLOT_WINDOW_MS);
+    const key = k(`apislot:${name}:${windowIndex}`);
+    const count = await run("api-slot", async (c) => {
+      // One MULTI so the key never exists without its TTL.
+      const tx = c.tx();
+      tx.incr(key);
+      tx.expire(key, Math.ceil((API_SLOT_WINDOW_MS * 2) / 1000));
+      const replies = await tx.flush();
+      const exec = replies[replies.length - 1];
+      return Array.isArray(exec) && typeof exec[0] === "number" ? exec[0] : null;
+    });
+    if (count === null) return true; // fail-open
+    if (count <= perMinute) return true;
+    const nextWindowAt = (windowIndex + 1) * API_SLOT_WINDOW_MS;
+    // A small jitter spreads waiting pods over the start of the window.
+    const wakeAt = nextWindowAt + Math.floor(Math.random() * 250);
+    if (wakeAt > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, wakeAt - Date.now()));
+  }
+}
+
+/**
+ * Claim `key` once (SET NX EX on `idem:<key>`). Returns true for the
+ * first claim in `ttlSeconds`, false for a repeat. Use it to drop a
+ * webhook or inbound message that the provider delivers twice: claim the
+ * provider's message id, and process only on true.
+ *
+ * If processing then fails and you want the provider's retry to run, call
+ * `idempotencyRelease(key)` before you return the error.
+ *
+ * FAIL-OPEN: returns true when Redis is unavailable, so a repeat may get
+ * through during an outage. The handler must stay idempotent, and when a
+ * duplicate is a real bug (a double charge, a double row), enforce it in
+ * the database with a unique index on the provider id.
+ */
+export async function idempotencyClaim(
+  key: string,
+  ttlSeconds: number,
+): Promise<boolean> {
+  const result = await run("idempotency-claim", async (c) => ({
+    reply: await c.set(k(`idem:${key}`), String(Date.now()), {
+      ex: Math.max(1, ttlSeconds),
+      mode: "NX",
+    }),
+  }));
+  if (result === null) return true; // fail-open
+  return result.reply === "OK";
+}
+
+/** Drop a claim from `idempotencyClaim` so a retry can process `key`. */
+export async function idempotencyRelease(key: string): Promise<void> {
+  await run("idempotency-release", (c) => c.del(k(`idem:${key}`)));
 }
 
 /**

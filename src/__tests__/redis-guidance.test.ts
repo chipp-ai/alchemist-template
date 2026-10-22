@@ -34,3 +34,16 @@ deno("redis guidance: the scaffold reaper uses the Redis lock, not an advisory l
   assert(reaper.includes("acquireLock(REAPER_LOCK_NAME"), "reaper must take the Redis lock");
   assert(!/select pg_try_advisory_lock/i.test(reaper), "reaper must not take a Postgres advisory lock");
 });
+
+deno("redis guidance: the hub says which helper fits each job, and the value size limit", async () => {
+  const hub = await read("../../CLAUDE.md");
+  for (const helper of ["cached(", "acquireApiSlot(", "idempotencyClaim(", "withJobLock(", "rateLimit("]) {
+    assert(hub.includes(helper), `hub must name ${helper}`);
+  }
+  assert(hub.includes("under 100 KB"), "hub must keep the per-value size guidance");
+  assert(hub.includes("tens of MB"), "hub must keep the per-project size guidance");
+  const helper = await read("../lib/redis.ts");
+  assert(helper.includes("NEVER use `pg_try_advisory_lock`"), "the lock docstring must forbid advisory locks");
+  const code = helper.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert(!/\.eval\(|\.evalsha\(/i.test(code), "the ACL denies EVAL; helpers must not use Lua");
+});

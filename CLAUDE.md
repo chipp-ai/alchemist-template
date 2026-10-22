@@ -255,33 +255,68 @@ The production database is reachable ONLY through `query_database` (read-only). 
 > `YYYYMMDDHHMMSS_` UTC-timestamp prefix, never sequential integers; CamelCase
 > in SELECT results + INSERT values, snake_case in WHERE/ORDER BY.
 
-## Shared Redis — cache, locks, rate limits (best-effort)
+## Shared Redis: cache, locks, rate limits, idempotency (best-effort)
 
 The platform provisions every deployed project with `REDIS_URL` pointing at a
 shared multi-tenant Redis. Your credentials are a per-project Redis ACL user
 confined server-side to your own key prefix (`REDIS_KEY_PREFIX`), so you can
 never see or touch another project's keys. **Always go through the helpers in
 `src/lib/redis.ts`** -- they prepend the prefix automatically, bound every op
-at 500ms, and fail open:
+at 500ms, set a TTL on every key they write, and fail open. The ACL denies
+`EVAL` (no Lua scripts) and `SCAN`/`KEYS`; it allows `MULTI`/`EXEC`/`WATCH`.
+
+Pick the helper by the job:
+
+| Job | Helper | When Redis is down |
+|---|---|---|
+| State that every replica must see (a short-lived secret, an upload session, a one-time code) | `cacheSet` / `cacheGet` / `cacheDelete` with a TTL | miss: the flow must start over |
+| An expensive or rate-limited read that many requests repeat | `cached(key, ttlSeconds, loader)` | runs `loader` every time |
+| Calls to a third-party API with a per-account limit | `acquireApiSlot(name, perMinute)` before each call | allows the call; keep 429 backoff |
+| Abuse damping on a public endpoint (signup, login, contact form) | `rateLimit(name, { limit, windowSeconds })` | allows the action |
+| One pod runs a scheduled tick, poller, reaper or sweep | `withJobLock(name, ttlSeconds, fn)` from `src/lib/job-lock.ts` | the tick may run on two pods once |
+| Drop a webhook or inbound message the provider sends twice | `idempotencyClaim(providerId, ttlSeconds)` | processes the repeat |
 
 ```ts
-import { cacheGet, cacheSet, cacheDelete, acquireLock, releaseLock, rateLimit } from "@/lib/redis.ts";
+import { acquireApiSlot, cached, cacheDelete, idempotencyClaim, idempotencyRelease, rateLimit } from "@/lib/redis.ts";
+import { withJobLock } from "@/lib/job-lock.ts";
 
-// Cache an expensive lookup for 60s
-const cached = await cacheGet<Report>(`report:${id}`);
-if (cached) return cached;
-const report = await buildReport(id);
-await cacheSet(`report:${id}`, report, 60);
+// Read-through cache for 60s. One loader run per key per process at a time.
+const report = await cached(`report:${id}`, 60, () => buildReport(id));
+await cacheDelete(`report:${id}`); // invalidate after a write
+
+// Outbound vendor limit shared by all pods (vendor allows 120/min).
+if (!(await acquireApiSlot("hubspot", 100))) return { retryLater: true };
+await hubspot.contacts.create(payload);
 
 // Damp abuse on a public endpoint
 const rl = await rateLimit(`signup:${ip}`, { limit: 5, windowSeconds: 3600 });
 if (!rl.allowed) return c.json({ error: "Too many attempts" }, 429);
 
-// De-duplicate a background job across restarts
-if (await acquireLock("nightly-report", 300)) {
-  try { await runNightlyReport(); } finally { await releaseLock("nightly-report"); }
+// One pod runs the tick. The lock is refreshed while fn runs.
+await withJobLock("nightly-report", 60, () => runNightlyReport());
+
+// Webhook dedup on the provider's event id
+if (!(await idempotencyClaim(`stripe:${event.id}`, 24 * 3600))) return c.json({ ok: true });
+try {
+  await handle(event);
+} catch (err) {
+  await idempotencyRelease(`stripe:${event.id}`); // let the provider retry
+  throw err;
 }
 ```
+
+Value size: keep each value under 100 KB and the whole project to tens of MB.
+The shared Redis has a fixed memory budget and evicts by LRU, so large values
+push out your other keys and every other tenant's. Cache an id list or a
+summary, not a full export; a large blob belongs in object storage.
+
+If you need the lock yourself (not for a job tick), use
+`acquireLockToken(name, ttlSeconds)`, which returns an owner token (null when
+a peer holds it), and pass the token to `refreshLock(name, ttl, token)` and
+`releaseLock(name, token)`. They act only while the key still holds your
+token, so a holder whose TTL lapsed cannot delete a peer's lock. The older
+boolean `acquireLock(name, ttl)` + `releaseLock(name)` still works and is
+owner-checked through a token the process remembers.
 
 ### When Redis is the answer, and when it is not
 
@@ -289,18 +324,22 @@ Reach for Redis when the ticket or message involves any of these:
 
 - **A scheduled tick, poller, reaper or sweep** (`setInterval`, cron, "every
   N minutes", "sync", "poll", "reconcile"). It runs on every replica and on
-  both pods during a rolling deploy, so it double-runs unless one
-  `acquireLock` guards the tick. Name the lock key and a TTL longer than the
-  worst-case tick in the plan.
+  both pods during a rolling deploy, so it double-runs unless
+  `withJobLock` guards the tick. Name the lock key and a short TTL (about a
+  minute) in the plan; `withJobLock` refreshes it while the tick runs.
 - **A public endpoint someone could hammer** (signup, login, contact form,
   webhook receiver, search): `rateLimit`.
-- **A webhook or inbound message that a provider may deliver twice**: dedup
-  on the provider's message id with a short TTL, then process.
+- **A webhook or inbound message that a provider may deliver twice**:
+  `idempotencyClaim` on the provider's message id, then process. If a
+  duplicate would be a real bug, also put a unique index on that id.
 - **An expensive read that many requests repeat** (a report, an external API
-  lookup, a rendered fragment): `cacheGet` / `cacheSet` with a TTL. Cache
-  the result, never the decision.
-- **A short-lived secret** (one-time code, magic link nonce, upload session):
-  `cacheSet` with the TTL as the expiry.
+  lookup, a rendered fragment): `cached` with a TTL. Cache the result, never
+  the decision.
+- **An outbound API with a rate limit** (CRM, email provider, LLM vendor,
+  any "N requests per minute" plan): `acquireApiSlot` before each call, so
+  all replicas together stay under the limit.
+- **State that more than one replica must see** (a short-lived secret, an
+  upload session, a one-time code): `cacheSet` with the TTL as the expiry.
 
 Do not reach for Redis when:
 
@@ -327,10 +366,12 @@ The rules:
 - **Locks and rate limits are damping, not guarantees.** `acquireLock` and
   `rateLimit` fail open when Redis is unavailable, so a Redis outage means a
   tick may double-run once, never that the app stops. That is the intended
-  trade. For claiming individual rows (a queue of work), use Postgres
-  `SELECT ... FOR UPDATE SKIP LOCKED` inside one transaction; that is safe
-  under transaction pooling because the lock and the work share a
-  transaction.
+  trade. Use `withJobLock` for scheduler exclusion. For correctness-critical
+  uniqueness, use the database: a unique index, or a row lock
+  (`SELECT ... FOR UPDATE`, or `FOR UPDATE SKIP LOCKED` to claim rows of a
+  work queue) inside one transaction. That is safe under transaction pooling
+  because the lock and the work share a transaction. Never use
+  `pg_try_advisory_lock` for this (next rule).
 - **Never take a Postgres advisory lock (`pg_try_advisory_lock`,
   `pg_advisory_lock`) for a cross-pod scheduler, poller or reaper.** Your
   `DATABASE_URL` goes through pgbouncer in transaction-pool mode. An advisory

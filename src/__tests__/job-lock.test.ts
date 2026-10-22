@@ -10,7 +10,7 @@
  */
 import { assertEquals } from "@std/assert";
 import { withJobLock } from "@/lib/job-lock.ts";
-import { _heldLockTokenForTest, _resetRedisForTest } from "@/lib/redis.ts";
+import { _resetRedisForTest, acquireLockToken } from "@/lib/redis.ts";
 import { __deleteEnvForTest, __setEnvForTest, getEnv } from "@/lib/env.ts";
 
 Deno.test("withJobLock: an overlapping call in the same process is skipped, not run", async () => {
@@ -56,17 +56,12 @@ Deno.test({
     try {
       const name = "job-lock-test-peer";
       const outcome = await withJobLock(name, 30, async () => {
-        const token = _heldLockTokenForTest(name);
-        // A peer pod holds no token of ours; simulate it by asking Redis
-        // directly whether the key is taken (SET NX must fail).
-        const { acquireLock } = await import("@/lib/redis.ts");
-        const peerWins = await acquireLock(`${name}`, 30).then(async (won) => {
-          // acquireLock overwrote our in-process token only on a win.
-          return won && _heldLockTokenForTest(name) !== token;
-        });
-        return { tokenHeld: token !== undefined, peerWins };
+        // A peer pod tries the same lock while this tick holds it (SET NX
+        // must fail, so it gets no token).
+        const peerToken = await acquireLockToken(name, 30);
+        return { peerWins: peerToken !== null };
       });
-      assertEquals(outcome, { ran: true, value: { tokenHeld: true, peerWins: false } });
+      assertEquals(outcome, { ran: true, value: { peerWins: false } });
       // Released: the next tick acquires it.
       assertEquals(await withJobLock(name, 30, () => Promise.resolve("again")), {
         ran: true,

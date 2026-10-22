@@ -10,13 +10,19 @@
 import { assert, assertEquals } from "@std/assert";
 import {
   _resetRedisForTest,
+  acquireApiSlot,
   acquireLock,
+  acquireLockToken,
+  cached,
   cacheDelete,
   cacheGet,
   cacheSet,
+  idempotencyClaim,
+  idempotencyRelease,
   isRedisConfigured,
   rateLimit,
   redisPublish,
+  refreshLock,
   releaseLock,
 } from "@/lib/redis.ts";
 import { __deleteEnvForTest, __setEnvForTest, getEnv } from "@/lib/env.ts";
@@ -40,6 +46,17 @@ Deno.test("redis helpers: unconfigured env is a silent no-op", async () => {
     });
     assertEquals(rl.allowed, true);
     assertEquals(await redisPublish("events", { hello: true }), null);
+    // The token form fails open with a token that is stored nowhere.
+    const token = await acquireLockToken("job", 30);
+    assert(typeof token === "string" && token.length > 0);
+    assertEquals(await refreshLock("job", 30, token!), false);
+    await releaseLock("job", token!); // must not throw
+    // Outbound limiter, idempotency: the action proceeds.
+    assertEquals(await acquireApiSlot("vendor", 1), true);
+    assertEquals(await acquireApiSlot("vendor", 1), true);
+    assertEquals(await idempotencyClaim("evt_1", 60), true);
+    assertEquals(await idempotencyClaim("evt_1", 60), true);
+    await idempotencyRelease("evt_1"); // must not throw
   } finally {
     if (saved !== undefined) __setEnvForTest("REDIS_URL", saved);
     _resetRedisForTest();
@@ -74,6 +91,42 @@ Deno.test({
   } finally {
     if (saved !== undefined) __setEnvForTest("REDIS_URL", saved);
     else __deleteEnvForTest("REDIS_URL");
+    _resetRedisForTest();
+  }
+});
+
+Deno.test("cached: without Redis it runs the loader, single-flight per process", async () => {
+  const saved = getEnv("REDIS_URL");
+  try {
+    __deleteEnvForTest("REDIS_URL");
+    _resetRedisForTest();
+    let runs = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const loader = async () => {
+      runs++;
+      await gate;
+      return { v: runs };
+    };
+    const a = cached("report:1", 60, loader);
+    const b = cached("report:1", 60, loader);
+    release();
+    assertEquals(await a, { v: 1 });
+    assertEquals(await b, { v: 1 });
+    assertEquals(runs, 1, "concurrent calls share one loader run");
+    // No Redis: the next call is a miss and runs the loader again.
+    assertEquals(await cached("report:1", 60, loader), { v: 2 });
+    // A loader error reaches the caller and does not stick.
+    let threw = false;
+    try {
+      await cached("report:2", 60, () => Promise.reject(new Error("boom")));
+    } catch {
+      threw = true;
+    }
+    assert(threw);
+    assertEquals(await cached("report:2", 60, () => Promise.resolve("ok")), "ok");
+  } finally {
+    if (saved !== undefined) __setEnvForTest("REDIS_URL", saved);
     _resetRedisForTest();
   }
 });
