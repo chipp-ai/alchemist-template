@@ -104,6 +104,18 @@ const STALE_CLAIM_SLACK_MS = 60_000;
 const DEFAULT_RETENTION_DELIVERIES_DAYS = 7;
 const DEFAULT_RETENTION_EVENTS_DAYS = 90;
 const DEFAULT_RETENTION_SWEEP_MS = 60 * 60 * 1_000;
+/**
+ * Failed ticks in a row before a failure logs at `error`. The loop polls
+ * every few seconds and retries on its own, so one DB timeout (a pool
+ * blip, a slow failover) heals on the next tick and is not an incident.
+ * Three in a row means the database has been out of reach for a while.
+ */
+export const TICK_FAILURE_ERROR_THRESHOLD = 3;
+
+/** Log level for a tick failure, by the count of failed ticks in a row. */
+export function tickFailureLogLevel(consecutiveFailures: number): "warn" | "error" {
+  return consecutiveFailures >= TICK_FAILURE_ERROR_THRESHOLD ? "error" : "warn";
+}
 
 export type SubscribeFn = typeof redisSubscribe;
 
@@ -131,6 +143,7 @@ let subscription: RedisSubscriptionHandle | null = null;
 let options: EventConsumerOptions = {};
 let lastSweepAt = 0;
 let ticks = 0;
+let consecutiveTickFailures = 0;
 let consumerId = "";
 
 /** Env read that never throws (some test contexts run without --allow-env). */
@@ -458,10 +471,31 @@ async function tick(): Promise<void> {
         clearInterval(refresh);
         await releaseLock(CONSUMER_LOCK_NAME);
       }
+      // Only a tick that reached the database clears the run. A tick
+      // skipped for a peer's lock proves nothing about the database.
+      if (consecutiveTickFailures > 0) {
+        log.info("event consumer tick recovered", {
+          source: LOG_SOURCE,
+          feature: "tick",
+          failedTicks: consecutiveTickFailures,
+        });
+        consecutiveTickFailures = 0;
+      }
     }
   } catch (err) {
     // DB / lock / claim threw. Log and reschedule; NEVER kill the loop.
-    log.error("event consumer tick failed", { source: LOG_SOURCE, feature: "tick" }, err);
+    // An isolated failure is a warning; a run of them is an error.
+    consecutiveTickFailures++;
+    const ctx = {
+      source: LOG_SOURCE,
+      feature: "tick",
+      consecutiveFailures: consecutiveTickFailures,
+    };
+    if (tickFailureLogLevel(consecutiveTickFailures) === "error") {
+      log.error("event consumer tick failed", ctx, err);
+    } else {
+      log.warn("event consumer tick failed; retrying on the next tick", ctx, err);
+    }
   } finally {
     tickInFlight = false;
   }
@@ -496,4 +530,5 @@ export async function __resetEventConsumerForTest(): Promise<void> {
   options = {};
   lastSweepAt = 0;
   ticks = 0;
+  consecutiveTickFailures = 0;
 }

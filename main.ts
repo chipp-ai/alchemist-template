@@ -247,6 +247,14 @@ async function shutdown(signal: string): Promise<void> {
   }
 
   log.info("Shutdown complete", { source: "shutdown" });
+
+  // Exit now. A SIGTERM listener replaces Deno's default exit, so without
+  // this the process lives on until the kubelet's SIGKILL, and any timer or
+  // background promise still pending (a custom polling loop, an AI call
+  // mid-flight) keeps running against the destroyed pool, logging
+  // "driver has already been destroyed" errors for the rest of the grace
+  // period.
+  Deno.exit(0);
 }
 
 Deno.addSignalListener("SIGTERM", () => shutdown("SIGTERM"));
