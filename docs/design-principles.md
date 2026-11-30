@@ -26,11 +26,12 @@ independent choices made from scratch usually are not.
 
 Match the user's language to a preset before touching individual values.
 `deno task design match "<their words>"` (or `GET /api/dev/design?match=`)
-ranks presets by vibe words. The nine presets and what they mean:
+ranks presets by vibe words. The ten presets and what they mean:
 
 | Preset | Reach for it when they say | The move |
 |---|---|---|
-| `clean` | clean, simple, neutral, dashboard, undecided | Inter everywhere, indigo action, 8px radius. Content is the brand. |
+| `signal` | undecided, functional, precise, Swiss, print (the template default) | One grotesk (Instrument Sans), paper and ink, one signal red, no shadows, 4px radius. See `docs/style.md`. |
+| `clean` | clean, simple, neutral, dashboard | Inter everywhere, indigo action, 8px radius. Content is the brand. |
 | `modern` | tech, startup, sleek, AI, developer | Grotesk headings + geometric body, blue/violet, large radius. |
 | `editorial` | magazine, publishing, newsletter, literary | Serif display on paper, brick action colour, small radius, no shadow. |
 | `friendly` | fun, playful, warm, consumer, community, kids | Rounded humanist type, pill buttons, raspberry + sunny accent, spacious. |

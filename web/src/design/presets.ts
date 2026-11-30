@@ -44,10 +44,30 @@ const base = {
 
 export const DESIGN_PRESETS: DesignPreset[] = [
   {
+    id: "signal",
+    label: "Signal",
+    summary: "The template default. One grotesk, paper and ink neutrals, one signal-red accent, flat and ruled.",
+    vibe: ["signal", "swiss", "functional", "default", "flat", "print", "timetable", "precise"],
+    suits: ["anything undecided", "tools", "booking and scheduling", "B2B products"],
+    rationale:
+      "Written from three references outside the web (docs/style.md): the Swiss railway clock, Otl Aicher's Munich 1972 identity and Braun's Rams-era manuals. Instrument Sans for every word keeps one voice; paper and ink neutrals do the work; a single signal red marks the one action and the current state. No shadows, a 4px radius and hairline rules instead of boxes keep it from reading as a default component kit.",
+    design: {
+      ...base,
+      preset: "signal",
+      name: "Signal",
+      mode: "light",
+      fonts: { ...base.fonts, heading: "Instrument Sans", body: "Instrument Sans", mono: "JetBrains Mono", headingWeight: 600 },
+      colors: { primary: "#c8321f", accent: "#c8321f", background: "#f4f2ec", surface: "#fbfaf6", text: "#161513" },
+      shape: { radius: "sm", borderWidth: 1, shadow: "none" },
+      type: { ...base.type, scale: 1.25, headingTracking: -0.02 },
+      density: "comfortable",
+    },
+  },
+  {
     id: "clean",
     label: "Clean SaaS",
-    summary: "Neutral, modern product UI. The template default; a starting point, not a destination.",
-    vibe: ["clean", "simple", "modern", "default", "neutral", "saas", "dashboard"],
+    summary: "Neutral, modern product UI. Close to a stock component kit; pick it only when the content must carry everything.",
+    vibe: ["clean", "simple", "modern", "neutral", "saas", "dashboard"],
     suits: ["B2B tools", "admin panels", "anything undecided"],
     rationale:
       "Inter for everything keeps the interface quiet so data carries the hierarchy. A cool indigo primary is the most recognisable 'action' colour in software, and an 8px radius family reads competent without personality. Pick this when the product's own content is the brand.",
@@ -233,7 +253,7 @@ export function findPreset(id: string): DesignPreset | undefined {
 /**
  * Rank presets by how many of the user's words hit a preset's `vibe`,
  * `label` or `suits`. Empty result means no word matched; fall back to
- * asking or to `clean`.
+ * asking or to `signal`, the template default.
  */
 export function matchPresets(text: string): DesignPreset[] {
   const words = text.toLowerCase().split(/[^a-z0-9-]+/).filter((w) => w.length > 2);

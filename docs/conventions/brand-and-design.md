@@ -46,6 +46,12 @@ facing code, stop — that's the bug this module exists to prevent.
 
 ## Design system — the FIRST step of every new project
 
+**The style file comes first.** `docs/style.md` holds the project's three
+references, its one typeface, its one accent, its token values and its banned
+list; design.json is the machine copy of it. Write or update the style file
+before you change design.json, and follow the UI loop for every screen:
+`docs/conventions/style-loop.md`.
+
 Every project used to ship looking exactly like this template. That is the
 bug this section fixes. **Before any feature work on a new project, run the
 design pass:** pick a preset from the user's words, apply it, adjust one or
@@ -66,7 +72,7 @@ toggle (`web/src/stores/theme.svelte.ts`); a design with `mode: "dark"` is
 dark under both themes.
 
 ```bash
-deno task design list                       # 9 presets + the words that map to them
+deno task design list                       # 10 presets + the words that map to them
 deno task design match "calm premium spa"   # rank presets for a phrase
 deno task design apply editorial            # replace design.json with a preset
 deno task design set fonts.heading Fraunces # one value; validated (fonts, hex, WCAG)

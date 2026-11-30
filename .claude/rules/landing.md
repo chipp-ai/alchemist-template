@@ -14,6 +14,10 @@ paths:
 
 # The homepage is "/"
 
+Every landing section follows the style file `docs/style.md` and the loop in
+`docs/conventions/style-loop.md` (one hero action, no card grids, screenshot
+and remove default-shadcn tells until none are left).
+
 Visitors, link previews and answer engines open the deployed root URL `/`.
 Whatever renders there IS the product's homepage. Two of three pilot
 projects left the factory placeholder landing at `/` and built the real

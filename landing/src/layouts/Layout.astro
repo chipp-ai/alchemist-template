@@ -166,7 +166,9 @@ const hasApiCatalog = apiCatalog(site) !== null;
       }
       h1 { font-size: clamp(2.25rem, 5.2vw, 3.75rem); line-height: 1.05; }
       h2 { font-size: clamp(1.625rem, 3vw, 2.25rem); }
-      h3 { font-size: 1.125rem; line-height: 1.3; }
+      /* Tight tracking is for display sizes only; small headings set at 0 so
+         a grotesk does not crowd its words. */
+      h3 { font-size: 1.125rem; line-height: 1.3; letter-spacing: 0; }
       p { margin: 0; text-wrap: pretty; }
       a { color: var(--link); text-underline-offset: 0.18em; }
       a:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
@@ -238,14 +240,16 @@ const hasApiCatalog = apiCatalog(site) !== null;
       .section-head p { margin-top: 0.75rem; color: var(--muted); font-size: 1.0625rem; }
       .kicker {
         display: inline-block; margin-bottom: 0.75rem;
-        font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+        font-size: 0.9375rem; font-weight: 600;
         color: var(--muted);
       }
-      .card {
-        background: var(--surface); border-radius: var(--radius);
-        border: var(--borderWidth) solid var(--line); padding: 1.5rem; box-shadow: var(--shadowSm);
-      }
-      .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+      /* .card and .grid are ruled rows, not boxed cards (docs/style.md banned
+         list: no card grids; docs/conventions/style-loop.md). An item sits
+         under a hairline with no fill and no shadow, so a list of plans,
+         quotes or use cases reads as a typeset list. A project whose own
+         style file wants boxes restyles these two classes in one place. */
+      .card { padding: 1.25rem 0 0; border-top: var(--borderWidth) solid var(--line); min-width: 0; }
+      .grid { display: grid; gap: 1.5rem 3rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
       .as-of { font-size: 0.875rem; color: var(--muted); margin-top: 1.5rem; }
       .page-dates { font-size: 0.875rem; color: var(--muted); }
       dl { margin: 0; }

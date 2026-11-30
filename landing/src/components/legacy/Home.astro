@@ -65,18 +65,16 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
       <h1 id="hero-title">{hero.headline}</h1>
       {category && <p class="category-line" data-testid="landing-hero-category">{category}</p>}
       <p class="subhead">{hero.subhead}</p>
+      {/* One action in the hero (docs/style.md banned list: no hero with two
+          buttons). site.json's hero.secondaryCta, when set, renders as a quiet
+          text link, never as a second button. */}
       <div class="actions">
         <a class="button" href={cta.href}>{cta.label}</a>
-        {hero.secondaryCta
-          ? <a class="button secondary" href={hero.secondaryCta.href}>{hero.secondaryCta.label}</a>
-          : steps.length > 0
-          ? <a class="button secondary" href="#how-it-works">See how it works</a>
-          : <a class="button secondary" href="/about/">About {site.name}</a>}
+        {hero.secondaryCta && <a class="text-link" href={hero.secondaryCta.href}>{hero.secondaryCta.label}</a>}
       </div>
     </div>
     <div class="wrap">
       <figure class="window">
-        <div class="window-bar" aria-hidden="true"><span></span><span></span><span></span></div>
         {shot
           ? (
             <img
@@ -139,9 +137,9 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
           <h2 id="use-cases">What can you use {site.name} for?</h2>
           <p>{useCasesIntro(site, cases)}</p>
         </div>
-        <ul class="grid">
+        <ul class="ruled">
           {cases.map((u) => (
-            <li class="card">
+            <li>
               <h3>{u.title}</h3>
               <p class="muted">{u.body}</p>
             </li>
@@ -160,7 +158,7 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
       {audience.length > 0 && (
         <ul class="audience">
           {audience.map((a) => (
-            <li class="card">
+            <li>
               <h3>{a.title}</h3>
               <p>{a.body}</p>
             </li>
@@ -193,9 +191,9 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
     <section class="section" aria-labelledby="testimonials">
       <div class="wrap">
         <div class="section-head"><h2 id="testimonials">What customers say</h2></div>
-        <ul class="grid">
+        <ul class="ruled quotes">
           {site.testimonials.map((t) => (
-            <li class="card">
+            <li>
               <figure>
                 <blockquote><p>{t.quote}</p></blockquote>
                 <figcaption class="muted">{t.name}{t.role ? `, ${t.role}` : ""}</figcaption>
@@ -214,9 +212,9 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
           <h2 id="pricing">{site.pricing.question}</h2>
           <p>{site.pricing.answer}</p>
         </div>
-        <ul class="grid">
+        <ul class="ruled plans">
           {plans.slice(0, 3).map((plan) => (
-            <li class="card plan">
+            <li class="plan">
               <h3>{plan.name}</h3>
               <p class="price"><strong>{plan.price}</strong>{plan.period ? <span class="muted"> {plan.period}</span> : ""}</p>
               <p class="muted">{plan.description}</p>
@@ -235,9 +233,9 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
           <h2 id="compare">How does {site.name} compare?</h2>
           <p>An honest look at the other options, as of {site.asOf}.</p>
         </div>
-        <ul class="grid">
+        <ul class="ruled">
           {alts.map((a) => (
-            <li class="card compare">
+            <li class="compare">
               <h3>{site.name} or {a.name}?</h3>
               <p>{a.summary}</p>
               {(a.chooseUs || a.chooseThem) && (
@@ -340,8 +338,9 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
 
 <style>
   .hero {
-    background:
-      linear-gradient(to bottom, var(--tint) 0, var(--tint) 62%, var(--bg) 62%, var(--bg) 100%);
+    /* Flat canvas, no tinted band: the accent marks the one action only
+       (docs/style.md). */
+    background: var(--bg);
     padding-top: clamp(3rem, 8vw, 6rem);
     padding-bottom: clamp(1rem, 3vw, 2rem);
     overflow: hidden;
@@ -349,19 +348,17 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
   .hero-copy { max-width: 72rem; }
   .hero-copy h1 { max-width: 18ch; }
   .subhead { margin-top: 1.25rem; max-width: 38rem; font-size: clamp(1.0625rem, 1.6vw, 1.25rem); color: var(--muted); }
-  .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
-  .hero .button.secondary { background: var(--surface); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; margin-top: 2rem; }
+  .text-link { color: var(--text); font-weight: 600; }
 
   .window {
     margin: clamp(2.5rem, 6vw, 4rem) 0 0;
-    border-radius: calc(var(--radius) + 6px);
+    border-radius: var(--radius);
     border: var(--borderWidth) solid var(--line);
     background: var(--surface);
-    box-shadow: var(--shadowLg), 0 0 0 6px color-mix(in srgb, var(--surface) 55%, transparent);
+    box-shadow: var(--shadowLg);
     overflow: hidden;
   }
-  .window-bar { display: flex; gap: 6px; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--line); background: var(--bg); }
-  .window-bar span { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
   .window img { width: 100%; }
 
   .sketch { display: grid; grid-template-columns: 13rem 1fr; min-height: 22rem; font-size: 0.8125rem; }
@@ -390,19 +387,34 @@ const sketchCols = [0, 1, 2].map((i) => sketchLabels[i] ?? '');
   .split { display: grid; gap: 2.5rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: start; }
   .section-head .lead { margin-top: 1rem; font-size: 1.1875rem; color: var(--text); }
   .split .section-head { margin-bottom: 0; }
-  .audience { display: grid; gap: 1rem; }
+  .audience { display: grid; gap: 0; }
   .audience h3 { margin-bottom: 0.35rem; }
   .audience p { color: var(--muted); }
 
   .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); counter-reset: none; }
   .steps li { position: relative; }
   .step-n {
-    display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; margin-bottom: 1rem;
-    border-radius: 999px; background: var(--primary); color: var(--primaryContrast);
-    font-family: var(--headingFont); font-weight: var(--headingWeight);
+    /* A plain figure on a hairline, not a filled accent circle (a stock
+       landing tell; the accent is for the one action). */
+    display: block; padding-top: 0.75rem; margin-bottom: 0.75rem; border-top: var(--borderWidth) solid var(--text);
+    font-family: var(--headingFont); font-weight: var(--headingWeight); font-size: 1.5rem;
+    font-variant-numeric: tabular-nums; color: var(--text);
   }
   .steps h3 { margin-bottom: 0.4rem; }
   .steps p { color: var(--muted); }
+
+  /* Ruled lists replace card grids (docs/style.md: no card grids). Each item
+     is a row under a hairline; two columns on wide screens, one on phones. */
+  .ruled { display: grid; gap: 0 3rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+  .ruled li { padding: 1.25rem 0; border-top: var(--borderWidth) solid var(--line); min-width: 0; }
+  .ruled h3 { margin-bottom: 0.4rem; }
+  .quotes blockquote p { font-family: var(--headingFont); font-size: 1.25rem; line-height: 1.4; }
+  .quotes figcaption { margin-top: 0.75rem; }
+  .plans { grid-template-columns: 1fr; }
+  .plans li { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 1fr) 2fr; gap: 0.5rem 2rem; align-items: baseline; }
+  .plans .price { margin: 0; }
+  @media (max-width: 40rem) { .plans li { grid-template-columns: 1fr; } }
+  .audience li { padding: 1rem 0; border-top: var(--borderWidth) solid var(--line); }
 
   .plan .price { font-size: 1.75rem; margin: 0.5rem 0; font-family: var(--headingFont); }
 

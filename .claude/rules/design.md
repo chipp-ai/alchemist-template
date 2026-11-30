@@ -12,6 +12,12 @@ paths:
 
 # Design system
 
+Before any UI change: read `docs/style.md` (write it for the project first
+when it is missing or marked `template-default`) and follow the loop in
+`docs/conventions/style-loop.md`: library parts re-skinned with the style
+file's tokens, layout spec in words, build, screenshot, then fix five things
+a default shadcn page also has, and repeat until there are none.
+
 Authoritative for how the app looks. The full playbook for TALKING about
 design with a user (which preset for which words, typography and colour
 principles, the conversation loop) is `docs/design-principles.md`; read it
@@ -56,7 +62,7 @@ motion); design.json feeds it and never replaces it.
 
 ## Presets + fonts
 
-- `web/src/design/presets.ts`: nine complete designs with `vibe` words
+- `web/src/design/presets.ts`: ten complete designs with `vibe` words
   (`matchPresets(text)`), `suits`, and a `rationale`. Every preset passes
   `validateDesign` with zero errors; a new preset must too (pinned by
   `src/__tests__/services/design.test.ts`).

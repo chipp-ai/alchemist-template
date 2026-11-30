@@ -104,6 +104,7 @@ sandbox runs `deno` under a memory guard: see `docs/conventions/testing.md`.
 - **Built-in features are used, never rebuilt:** Stripe selling, inbound and outbound email, newsletters, spreadsheet import, the end-user portal, browser automation, social login, the API and MCP features. Read the topic file first.
 - **Never hand-roll regex or keyword heuristics to judge natural language.** Call a small model with structured outputs and fail closed. Regex is only for syntactic input.
 - **Background work is gated on `WORKER_ROLE`** (`docs/conventions/background-work.md`).
+- **UI work starts from `docs/style.md`.** Write it for the project first when it is missing or still the template default. Then: library parts re-skinned with its tokens, layout spec in words, build, screenshot, remove five default-shadcn tells, repeat (`docs/conventions/style-loop.md`).
 - **JSONB: never pass a pre-stringified value as a parameter** (`docs/conventions/database.md`).
 
 ## Topics
@@ -125,6 +126,7 @@ Read the file before you work in that area.
 | `dev-affordances.md` | need dev login, seed, reset or introspection routes |
 | `observability.md` | debug locally (`.scratch/logs/observability.jsonl`) or a deployed app (Chipp MCP tools) |
 | `frontend.md` | touch Svelte pages, routing, modals, stores, `createQuery`, or the Mobile and touch rules (tokens and motion: `web/DESIGN.md`) |
+| `style-loop.md` | do any UI work: the style file `docs/style.md`, library parts, the screenshot loop, the banned list |
 | `brand-and-design.md` | change the brand, `design.json`, or start a new project's look |
 | `built-in-sections.md` | switch a built-in section in `web/src/chipp-app.json`, or `DEMO_MODE` |
 | `landing-site.md` | change the public site in `landing/` or the homepage at `/` |
