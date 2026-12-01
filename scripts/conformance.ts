@@ -194,7 +194,24 @@ const SCRIPT_HOSTS: Array<{ rule: string; host: string }> = [
 /** Packages allowed only in one folder (Astro runs the public site in landing/). */
 const ALLOWED_ONLY_UNDER: Record<string, string> = { astro: "landing/", "@astrojs/": "landing/" };
 
-/** Template core files. Missing one is a swap of that part of the stack. */
+/**
+ * Where the signed-in Svelte app lives. A repo without this file has no app
+ * area: it is a website project (the `website` template, or an app whose app
+ * area was removed). Same signal as the platform (builder-app-area.ts in
+ * chipp-deno) and the build, which picks the headless Dockerfile for it.
+ */
+const SPA_PACKAGE_JSON = "web/package.json";
+
+/**
+ * Template core files. Missing one is a swap of that part of the stack.
+ *
+ * Invariant: a file under `web/` is required only when the repo has the app
+ * (SPA_PACKAGE_JSON exists). A website project is created with `web/` deleted
+ * except `web/src/design/`, so it never had `web/src/lib/chipp-insights.ts`.
+ * Requiring it there failed the first deploy of every new website project
+ * from 2026-11-25 to 2026-12-01 (44 of 45 projects). A website still has to
+ * keep the server-side Insights files and the middleware in app.ts.
+ */
 const CORE_FILES: Array<{ path: string; role: string }> = [
   { path: "deno.json", role: "the Deno project config" },
   { path: "main.ts", role: "the server entry point" },
@@ -209,7 +226,7 @@ const CORE_FILES: Array<{ path: string; role: string }> = [
   { path: "src/api/routes/auth/index.ts", role: "the sign-in routes" },
 ];
 
-/** Base files whose removal is drift, not a swap. */
+/** Base files whose removal is drift, not a swap. `web/` files follow the CORE_FILES rule. */
 const BASE_FILES: Array<{ path: string; role: string }> = [
   { path: "web/src/routes.ts", role: "the SPA route table" },
   { path: "web/src/components/Sidebar.svelte", role: "the app sidebar" },
@@ -1146,8 +1163,11 @@ export async function runConformance(opts: RunOptions): Promise<ConformanceRepor
       file: "deno.json",
     });
   }
+  // No app area (a website project): skip the core and base files under web/.
+  const hasSpa = (await readText(SPA_PACKAGE_JSON)) !== null;
+  const appliesHere = (path: string) => hasSpa || !path.startsWith("web/");
   for (const core of CORE_FILES) {
-    if (core.path === "deno.json") continue;
+    if (core.path === "deno.json" || !appliesHere(core.path)) continue;
     if ((await readText(core.path)) === null) {
       add({
         rule: "core.missing",
@@ -1160,6 +1180,7 @@ export async function runConformance(opts: RunOptions): Promise<ConformanceRepor
     }
   }
   for (const base of BASE_FILES) {
+    if (!appliesHere(base.path)) continue;
     if ((await readText(base.path)) === null) {
       add({
         rule: "drift.base-file-missing",
