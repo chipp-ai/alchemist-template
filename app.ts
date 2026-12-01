@@ -334,7 +334,7 @@ app.route("/api/mcp", mcpProtocolRouter);
 app.route("/api/mcp/", mcpProtocolRouter);
 app.route("/.well-known", mcpWellKnownRouter);
 
-// command-center-dashboard-data (CHIPPD-1623) previously touched THIS
+// command-center-dashboard-data previously touched THIS
 // FILE directly, so every command-center project's real entrypoint was
 // replaced wholesale by that pack's two-line route registration -- no
 // auth, no billing, no docs routes, no static SPA serving. Fixed the same

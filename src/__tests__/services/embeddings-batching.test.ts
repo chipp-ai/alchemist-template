@@ -2,7 +2,7 @@
  * embedTexts splits a long input list into proxy-sized batches.
  *
  * The platform LLM proxy answers 400 for more than 96 inputs per request.
- * nexa-tutor (2026-10-10) passed a 191-chunk document in one call and failed
+ * A customer app (2026-10-10) passed a 191-chunk document in one call and failed
  * on every attempt. These tests pin the split and the input order with a
  * mock fetch, no network and no database.
  */

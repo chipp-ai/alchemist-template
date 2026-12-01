@@ -1,5 +1,5 @@
 /**
- * Authoring-time guard against parallel-unsafe tests (VALORV-494).
+ * Authoring-time guard against parallel-unsafe tests.
  *
  * Per-worker schema isolation (db/client.ts ensureTestSchema) makes cross-worker
  * DB races impossible, but a few patterns are flaky/destructive even so — and

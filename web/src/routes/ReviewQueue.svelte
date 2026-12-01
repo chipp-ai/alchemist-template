@@ -45,7 +45,7 @@
     // a page whose `{#if query.isLoading}` branch renders before anything
     // reads `.data` sits on its skeleton forever. Reproduced in the
     // browser on this page before this line existed; the same shape is
-    // the 2026-07-28 Valor Victoria freeze documented in query.svelte.ts.
+    // the 2026-07-28 customer app freeze documented in query.svelte.ts.
     void query.data;
 
     const timer = window.setInterval(() => (now = Date.now()), 30_000);

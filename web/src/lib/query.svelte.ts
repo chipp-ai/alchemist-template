@@ -233,7 +233,7 @@ export function createQuery<T>(opts: {
       // mutation, which Svelte 5 forbids during derived/template evaluation
       // (`state_unsafe_mutation`). A synchronous kick here crashes the whole
       // page render for any surface whose FIRST read of a stale query
-      // happens inside the template (2026-07-28 Valor Victoria incident:
+      // happens inside the template (2026-07-28 customer app incident:
       // every customer-role dashboard froze on its loading skeleton because
       // an admin-gated skeleton branch fell through to the query read). The
       // microtask runs immediately after the render batch, so the "first
@@ -250,8 +250,8 @@ export function createQuery<T>(opts: {
       // fetch must flip this false (error set, data still undefined) or
       // every `{#if isLoading}` skeleton branch permanently shadows its
       // `{:else if error}` sibling -- pages sit on loading skeletons
-      // forever whenever the first fetch 401s/errors (Valor Victoria
-      // blank ETA-Feasibility screen, 2026-07-08). A later successful
+      // forever whenever the first fetch 401s/errors (a customer app's
+      // blank dashboard screen, 2026-07-08). A later successful
       // retry clears `error` and sets `data`, so recovery renders
       // normally.
       return state.updatedAt === 0 && state.data === undefined &&

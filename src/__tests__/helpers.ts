@@ -26,7 +26,7 @@ import { __deleteEnvForTest, __setEnvForTest, getEnv } from "@/lib/env.ts";
 // imports these helpers runs (top-level await blocks the importing module until
 // it resolves). This is what makes `deno test --parallel` deterministic: each
 // worker process builds + uses its own `test_p<pid>` schema, so parallel files
-// can never see each other's rows (VALORV-494). No-op outside parallel-test mode.
+// can never see each other's rows. No-op outside parallel-test mode.
 await ensureTestSchema();
 
 // ── Types ──

@@ -310,8 +310,8 @@ function inviteParts(d: InviteEmailData) {
   const inviterDisplay = d.inviterName?.trim() || d.inviterEmail;
   // " on <App>" suffix -- but only when the org name differs from the app
   // name. Many single-tenant apps name the org after the app, which
-  // produced the awkward "invited you to Valor Victoria on Valor
-  // Victoria". The branded "from" + accept page already convey the app,
+  // produced the awkward "invited you to Acme Freight on Acme
+  // Freight". The branded "from" + accept page already convey the app,
   // so dropping the redundant suffix reads cleaner.
   const onApp = appName && appName.toLowerCase() !== d.organizationName.toLowerCase()
     ? ` on ${appName}`

@@ -1,7 +1,6 @@
 /**
  * Inbound-email capture service -- Stage 1 of the capture-first pipeline.
- * Ported from the Valor Victoria customer repo
- * (src/services/vv/inbound-email/capture.service.ts) and genericized.
+ * Ported from a production customer app and genericized.
  *
  * Persists a forwarded email + its attachments durably and auditably,
  * BEFORE any extraction runs (extraction is a re-runnable projection in

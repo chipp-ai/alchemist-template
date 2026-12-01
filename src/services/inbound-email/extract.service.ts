@@ -1,8 +1,8 @@
 /**
  * Inbound-email extraction -- Stage 2 of the capture-first pipeline.
- * Genericized port of the Valor Victoria customer repo's
- * src/services/vv/email/extract.service.ts (VV's domain routing replaced
- * by the pluggable extraction-profile seam in ./profile.ts).
+ * Genericized port of a production customer app's extraction service
+ * (its domain-specific routing replaced by the pluggable
+ * extraction-profile seam in ./profile.ts).
  *
  * Captured `inbound_email` rows pile up at status='received'. This service
  * is the re-runnable PROJECTION on top of that immutable raw: it reads an

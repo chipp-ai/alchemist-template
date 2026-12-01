@@ -39,7 +39,7 @@ export async function embedTexts(inputs: string[]): Promise<number[][] | null> {
  * larger request (see chipp-deno docs/llm-proxy-embeddings.md), so
  * `embedTexts` splits any input list into batches of at most this size.
  * Without the split, a caller that passed a whole document's chunks in one
- * call failed on every attempt (nexa-tutor, 2026-10-10: 191 chunks).
+ * call failed on every attempt (a customer app, 2026-10-10: 191 chunks).
  */
 export const EMBEDDING_MAX_BATCH = 96;
 

@@ -1,5 +1,5 @@
 /**
- * Drop leftover per-worker test schemas (VALORV-494).
+ * Drop leftover per-worker test schemas.
  *
  * Parallel-test isolation gives each worker ISOLATE its own `test_p<pid>_<rand>`
  * schema (see src/db/client.ts). The random suffix is what makes it unique per

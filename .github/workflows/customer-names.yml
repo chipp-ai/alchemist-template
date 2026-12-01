@@ -1,0 +1,34 @@
+name: Customer names
+
+# Client confidentiality guard (2026-12-01 review). This repository is public
+# and every Chipp project starts from it, so no real customer's name, domain,
+# repository path or ticket key may appear in any file here, docs and agent
+# rules included. scripts/check-customer-names.ts holds the hashed denylist
+# and says how to add a name.
+#
+# Its own workflow (not a step in ci.yml) because ci.yml skips docs-only
+# pushes, and docs and .claude/ rules are read by every customer's agent.
+# It reads files only: no install, no database.
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+
+jobs:
+  customer-names:
+    name: No customer names
+    # Only the template itself. A project made from the template may name its
+    # own company, so the job is skipped there.
+    if: startsWith(github.repository, 'chipp-ai/alchemist-template')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version-file: .dvmrc
+
+      - name: No real customer name in the template
+        run: deno run --no-config --no-lock --allow-read=. --allow-run=git scripts/check-customer-names.ts

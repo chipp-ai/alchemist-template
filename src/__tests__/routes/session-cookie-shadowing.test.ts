@@ -1,5 +1,5 @@
 /**
- * Duplicate session-cookie shadowing regression (Valor Victoria, 2026-07-08).
+ * Duplicate session-cookie shadowing regression (a customer app, 2026-07-08).
  *
  * Customer apps are hosted at `<slug>.on.chipp.ai` -- a subdomain of
  * chipp.ai -- and the Chipp builder dashboard sets its OWN `session_id`

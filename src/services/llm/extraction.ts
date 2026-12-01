@@ -1,7 +1,7 @@
 /**
  * Billing-correct, multimodal-capable Anthropic Messages client + forced
- * structured-output helper. Ported from the Valor Victoria customer repo
- * (src/services/llm/client.ts) and adapted to this template's LLM_CONFIG.
+ * structured-output helper. Ported from a production customer app and
+ * adapted to this template's LLM_CONFIG.
  *
  * Every request goes through the platform's per-tenant LLM proxy at
  * `${LLM_CONFIG.baseUrl}/api/llm/messages` with the proxy's internal-worker

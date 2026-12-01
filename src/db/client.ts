@@ -31,7 +31,7 @@ const connectionString = getEnv("TEST_DATABASE_URL") ||
 // ISOLATE, NOT a process. Deno's `--parallel` runs workers as separate isolates
 // inside ONE process, so `Deno.pid` is IDENTICAL across all of them — keying on
 // it makes every worker target the SAME schema and stomp each other's
-// DROP/CREATE/migrate (observed on Valor Victoria: flaky, WORSE than no
+// DROP/CREATE/migrate (observed on a customer repo: flaky, WORSE than no
 // isolation). Each isolate evaluates this module exactly once, so a random id
 // minted here is unique per worker. (`Deno.pid` stays as a human-readable prefix
 // only.)
@@ -39,7 +39,6 @@ const connectionString = getEnv("TEST_DATABASE_URL") ||
 // Gated HARD on the explicit `TEST_PARALLEL_ISOLATION=1` flag (set only by the
 // `test*` tasks in deno.json) so production — where DATABASE_URL is set but the
 // flag is NOT — can never accidentally route real queries into a test schema.
-// (VALORV-494)
 const TEST_SCHEMA = getEnv("TEST_PARALLEL_ISOLATION") === "1" && connectionString
   ? `test_p${Deno.pid}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`
   : null;
@@ -86,7 +85,7 @@ function createDatabaseClient(): {
   // timer removes that timer-driven write entirely for the test/dev pool;
   // connections are released when the worker process exits. max_lifetime (600s)
   // never fires inside a <4min test process. Production is unchanged (remote
-  // host → idle reaper stays at 20s). (VALORV-494, ported from Valor Victoria.)
+  // host → idle reaper stays at 20s). (Ported from a customer repo.)
   const idleTimeout = isLocalDb ? 0 : 20;
 
   const sqlClient = postgres(connectionString, {
@@ -98,7 +97,7 @@ function createDatabaseClient(): {
       application_name: "alchemist-template",
       statement_timeout: 15000,
       // Each parallel test worker resolves unqualified table refs to its OWN
-      // schema first → deterministic under --parallel (VALORV-494). `public`
+      // schema first → deterministic under --parallel. `public`
       // stays on the path for extensions/shared types. No-op in prod (null).
       ...(TEST_SCHEMA ? { search_path: `${TEST_SCHEMA},public` } : {}),
     },
@@ -138,7 +137,7 @@ const { sql, db, configured: dbConfigured } = createDatabaseClient();
 // this ONE specific teardown error at the isolate level. The match is narrow
 // (exact `TypeError` message) so no genuine error is ever masked, and it is
 // scoped to non-production only — the live pod is long-lived and never hits a
-// `deno test` worker-teardown race. (VALORV-494, ported from Valor Victoria.)
+// `deno test` worker-teardown race. (Ported from a customer repo.)
 if (getEnv("NODE_ENV") !== "production") {
   const isPostgresTeardownNullWrite = (reason: unknown): boolean =>
     reason instanceof TypeError &&
@@ -167,9 +166,9 @@ let testSchemaReady: Promise<void> | null = null;
 
 /**
  * Fixed advisory-lock key that SERIALIZES per-worker schema provisioning across
- * parallel test workers (VALORV-494). The per-worker schemas themselves don't
+ * parallel test workers. The per-worker schemas themselves don't
  * conflict, but the migrations' shared, DB-level `CREATE EXTENSION` statements
- * race if N workers run them at once (observed on Valor Victoria: most workers'
+ * race if N workers run them at once (observed on a customer repo: most workers'
  * provisioning failed under concurrency). Serializing the whole provisioning
  * section is simple + correct: the first worker creates the extensions, every
  * later worker's `CREATE EXTENSION IF NOT EXISTS` is then a no-op.
@@ -177,11 +176,11 @@ let testSchemaReady: Promise<void> | null = null;
 const PROVISION_LOCK_KEY = 494494;
 
 /**
- * Provision THIS worker's isolated test schema (VALORV-494): drop+recreate
+ * Provision THIS worker's isolated test schema: drop+recreate
  * `test_p<pid>`, then apply the FULL MIGRATION set into it.
  *
  * Provisioned from MIGRATIONS, NOT `db/test-schema.sql`: that file drifts from
- * the real schema on customer repos (e.g. Valor Victoria's was stale, missing
+ * the real schema on customer repos (one was stale, missing
  * dozens of tables) and customer CI builds the test DB from migrations anyway.
  * Migration DDL is all-UNQUALIFIED, so it lands in whichever schema leads the
  * search_path. `runMigrations` opens its OWN connection, so the per-worker
@@ -278,7 +277,7 @@ async function extensionsReferencedByMigrations(dir: string): Promise<string[]> 
 // a file's queries resolve against an unprovisioned (empty `public`) schema and
 // fail with "relation ... does not exist". A no-op outside parallel-test mode
 // (ensureTestSchema returns immediately when TEST_SCHEMA is null), so production
-// import cost is zero. (VALORV-494)
+// import cost is zero.
 await ensureTestSchema();
 
 // ── Timeout utilities ──

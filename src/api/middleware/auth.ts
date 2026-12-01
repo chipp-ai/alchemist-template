@@ -175,7 +175,7 @@ async function verifyToken(token: string): Promise<jose.JWTPayload | null> {
  * (host-only, second). Hono's `getCookie()` keeps only the FIRST
  * occurrence -- the foreign token -- so verification fails on every
  * request and login loops forever even after a successful OTP
- * (Valor Victoria incident, 2026-07-08). Collect every candidate and
+ * (a customer app incident, 2026-07-08). Collect every candidate and
  * try each until one verifies; foreign tokens simply fail this app's
  * JWT_SECRET and are skipped.
  */

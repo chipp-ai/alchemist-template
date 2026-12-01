@@ -1,7 +1,7 @@
 /**
  * Inbound-email extraction reaper -- the background loop that drives
- * `processInboundEmailBatch`. Ported from the Valor Victoria customer
- * repo (src/services/vv/email/reaper.ts) and adapted to template
+ * `processInboundEmailBatch`. Ported from a production customer
+ * app and adapted to template
  * patterns (advisory lock on a dedicated connection, per docs/reindex.ts).
  *
  * Captured `inbound_email` rows pile up at status='received'. This loop

@@ -1,5 +1,5 @@
 /**
- * Parallel-safety: deterministic-under-parallelism guard (VALORV-494).
+ * Parallel-safety: deterministic-under-parallelism guard.
  *
  * Two layers:
  *   1. findParallelHazards unit tests — the authoring rule set.

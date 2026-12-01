@@ -9,7 +9,7 @@
  * request for it can reach an old pod that does not have the file. If that
  * pod answers the shell with 200, Cloudflare caches the HTML under the
  * bundle URL for hours and the app does not load for anyone (2026-10-19,
- * Valor Victoria). A missing hashed file is a 404 with `no-store`, so
+ * a customer app). A missing hashed file is a 404 with `no-store`, so
  * nothing caches it and the next request reaches a pod that has the file.
  */
 
