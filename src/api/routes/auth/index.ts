@@ -499,13 +499,18 @@ authRoutes.post("/verify-otp", zValidator("json", verifyOtpSchema, validationHoo
     email: user.email,
   });
 
+  // The SPA stores this `user` as the signed-in user (authStore.verifyOtp)
+  // and every can(role, ...) check on the page reads its role. Without role
+  // and organizationId here, a freshly signed-in owner saw every gated
+  // control hidden until a refresh re-read GET /auth/session (2026-12-04,
+  // a project owner was told to "ask a teammate who can edit this project").
+  // So this body is the same shape as GET /auth/session: the caller's own
+  // role and org id only, plus the session flags the store also keeps.
   return c.json({
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-    },
+    user: selfUser({ ...user, organizationId: user.organizationId! }),
     organization: organization ?? null,
+    hipaaEnabled: isHipaaEnabled(),
+    sessionDurationMs: getSessionDurationMs(),
   });
 });
 
@@ -589,6 +594,26 @@ authRoutes.get("/session", async (c) => {
   return c.json(await sessionBody(user));
 });
 
+/**
+ * The signed-in user as every auth response returns it: the caller's OWN
+ * id, email, name, role and organization id, nothing about anyone else.
+ * The SPA's auth store keeps this object as `authStore.user`, and the
+ * page's permission checks (`can(authStore.user.role, ...)`) read `role`
+ * from it. Every response that signs someone in or re-reads the session
+ * must use this helper, so no sign-in path can leave role empty (a
+ * missing role made every gated control look forbidden until a refresh).
+ * Server permissions never read this body; they read the session.
+ */
+export function selfUser(user: AuthUser) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    organizationId: user.organizationId,
+  };
+}
+
 async function sessionBody(user: AuthUser) {
   const org = await db
     .selectFrom("organizations")
@@ -597,12 +622,7 @@ async function sessionBody(user: AuthUser) {
     .executeTakeFirst();
 
   return {
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-    },
+    user: selfUser(user),
     organization: org ?? null,
     hipaaEnabled: isHipaaEnabled(),
     sessionDurationMs: getSessionDurationMs(),
@@ -876,9 +896,8 @@ authRoutes.post(
       newEmail: email,
     });
 
-    return c.json({
-      user: { id: user.id, email, name: user.name, role: user.role },
-    });
+    // Same shape as every other auth response (selfUser).
+    return c.json({ user: selfUser({ ...user, email }) });
   },
 );
 

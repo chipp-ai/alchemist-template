@@ -42,6 +42,7 @@ import { z } from "zod";
 import { sql } from "kysely";
 import { db } from "@/db/client.ts";
 import { createSessionToken } from "@/api/middleware/auth.ts";
+import { selfUser } from "@/api/routes/auth/index.ts";
 import { log } from "@/lib/logger.ts";
 import { BadRequestError, NotFoundError } from "@/utils/errors.ts";
 import { validationHook } from "@/utils/zod-validation-hook.ts";
@@ -247,7 +248,8 @@ devRoutes.post(
     });
 
     return c.json({
-      user: { id: user.id, email: user.email, name: user.name },
+      // Same user shape as every sign-in response (selfUser in routes/auth).
+      user: selfUser(user),
       organization,
       session_cookie: SESSION_COOKIE,
     });

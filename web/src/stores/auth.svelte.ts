@@ -108,12 +108,29 @@ async function verifyOtp(
 ): Promise<void> {
   state.error = null;
   try {
-    const data = await api.post<{ user: User }>("/auth/verify-otp", {
+    const data = await api.post<{
+      user: User;
+      hipaaEnabled?: boolean;
+      sessionDurationMs?: number;
+    }>("/auth/verify-otp", {
       email: email.toLowerCase().trim(),
       otpCode,
       ...(name ? { name: name.trim() } : {}),
     });
+    // The stored user must carry role: every can(role, ...) check on the
+    // page reads authStore.user.role, and a user without it sees every
+    // gated control as forbidden until a refresh (2026-12-04: a project
+    // owner was told to ask a teammate to connect HubSpot). verify-otp
+    // returns the same body as GET /auth/session. If a response still
+    // lacks role (an older server), re-read the session instead of
+    // keeping a half user.
+    if (!data.user?.role) {
+      await checkAuth();
+      return;
+    }
     state.user = data.user;
+    if (data.hipaaEnabled !== undefined) state.hipaaEnabled = data.hipaaEnabled;
+    if (data.sessionDurationMs !== undefined) state.sessionDurationMs = data.sessionDurationMs;
     identifyChippInsightsUser(data.user.email);
   } catch (err) {
     const message = err instanceof ApiError

@@ -28,7 +28,7 @@
 
 import { Hono } from "hono";
 import { createSessionToken, getUser, requireAuth } from "@/api/middleware/auth.ts";
-import { setSessionCookie } from "@/api/routes/auth/index.ts";
+import { selfUser, setSessionCookie } from "@/api/routes/auth/index.ts";
 import { ForbiddenError } from "@/utils/errors.ts";
 import { acceptInvite, claimInvite, resolveInviteByToken } from "@/services/invite.service.ts";
 import { log } from "@/lib/logger.ts";
@@ -69,7 +69,16 @@ inviteRoutes.post("/:token/claim", async (c) => {
   });
 
   return c.json({
-    user: { id: result.userId, email: result.email, name: result.name },
+    // Role and org id too, like every sign-in response (selfUser in
+    // routes/auth): a client that keeps this user must be able to run
+    // can(role, ...) without a second request.
+    user: selfUser({
+      id: result.userId,
+      email: result.email,
+      name: result.name,
+      role: result.role,
+      organizationId: result.organizationId,
+    }),
     organization: { id: result.organizationId },
   });
 });

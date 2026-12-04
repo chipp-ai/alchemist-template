@@ -30,7 +30,7 @@ import {
   requireAuth,
   requireCapability,
 } from "@/api/middleware/auth.ts";
-import { setSessionCookie } from "@/api/routes/auth/index.ts";
+import { selfUser, setSessionCookie } from "@/api/routes/auth/index.ts";
 import { validationHook } from "@/utils/zod-validation-hook.ts";
 import { log } from "@/lib/logger.ts";
 import {
@@ -80,7 +80,15 @@ portalRoutes.post(
 
     return c.json({
       data: {
-        user: { id: claimed.userId, email: claimed.email, name: claimed.name },
+        // Role and org id too, like every sign-in response (selfUser in
+        // routes/auth).
+        user: selfUser({
+          id: claimed.userId,
+          email: claimed.email,
+          name: claimed.name,
+          role: claimed.role,
+          organizationId: claimed.organizationId,
+        }),
         organization: { id: claimed.organizationId },
         subject: {
           type: claimed.access.subjectType,
