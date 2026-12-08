@@ -21,6 +21,10 @@ import { getWorkerRole, roleRunsBackgroundWork } from "@/lib/worker-role.ts";
 import { registerPeopleImport } from "@/services/import/examples/people.ts";
 import { registerContactsImport } from "@/services/mailing/contacts.service.ts";
 import { getEnv } from "@/lib/env.ts";
+import { installProcessErrorHandlers } from "@/lib/process-errors.ts";
+
+// First, so a failure anywhere below leaves a structured level=error line.
+installProcessErrorHandlers();
 
 const port = parseInt(getEnv("PORT") ?? "8000");
 const nodeEnv = getEnv("NODE_ENV") ?? "development";
