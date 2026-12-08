@@ -38,12 +38,6 @@ export const requestTimingMiddleware = createMiddleware<{
 }>(async (c, next) => {
   const startedAt = performance.now();
   const method = c.req.method;
-  // `c.req.routePath` is Hono's matched route pattern (e.g. `/api/boards/:id`).
-  // Falls back to the raw path for not-yet-matched / 404 cases — those land
-  // on `app.notFound` which means Hono didn't pick a route. Using the raw
-  // path there avoids losing 404s from the access log.
-  // deno-lint-ignore no-explicit-any
-  const routePath = (c.req as any).routePath ?? c.req.path;
 
   let errorThrown: unknown = undefined;
   try {
@@ -52,6 +46,15 @@ export const requestTimingMiddleware = createMiddleware<{
     errorThrown = err;
     throw err;
   } finally {
+    // The matched route pattern (e.g. `/api/boards/:id`), read AFTER the
+    // handlers ran. Read before `next()`, `c.req.routePath` is this
+    // middleware's own pattern, "/*", so until 2026-12-08 every request was
+    // logged as route "/*": the platform's latency alert could not name the
+    // slow route, and every slow episode of an app shared one fingerprint.
+    // Still "/*" when no route matched (a 404 through app.notFound); `path`
+    // is logged next to it. Falls back to the raw path if Hono gives none.
+    // deno-lint-ignore no-explicit-any
+    const routePath: string = (c.req as any).routePath ?? c.req.path;
     const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
     const status = c.res?.status ?? (errorThrown ? 500 : 200);
     const isError = status >= 500 || errorThrown !== undefined;
