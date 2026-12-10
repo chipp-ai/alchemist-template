@@ -43,6 +43,13 @@
  * reported as `grandfathered` and do not block. Without `--baseline`, every
  * error blocks.
  *
+ * HIPAA (platform only): `--hipaa` marks a HIPAA project. The Chipp build
+ * passes it when the project's HIPAA mode is on. It turns the Google tag
+ * warnings (Google Tag Manager, Google Analytics, see GOOGLE_TAG_HOSTS) back
+ * into errors, because a HIPAA project may load no third-party script.
+ * Without `--hipaa` (and in a local `deno task conformance` run) they are
+ * warnings.
+ *
  * Constraints: no imports (the build sandbox runs it with `--allow-read`
  * only and no network), no type checker, deterministic output (sorted walk,
  * sorted findings), and fast (it reads only text source files and skips
@@ -190,6 +197,62 @@ const SCRIPT_HOSTS: Array<{ rule: string; host: string }> = [
   { rule: "stack.error-reporting", host: "browser.sentry-cdn.com" },
   { rule: "stack.error-reporting", host: "js.sentry-cdn.com" },
 ];
+
+/**
+ * Google tags: allowed NEXT TO Chipp Insights, except in a HIPAA project.
+ *
+ * Decision (CHIPPD-4842, 2026-12-09): builders run paid campaigns from their
+ * Chipp apps. Google Ads, GA4 and the Meta pixel (usually loaded through a
+ * Google Tag Manager container) need their own tag on the page for
+ * conversion tracking and audiences, and Chipp Insights cannot stand in for
+ * them. So a page that loads one of these hosts is a WARNING, not an error:
+ * publish goes ahead. Chipp Insights stays required: the core-file and
+ * `app.ts:insights` checks below are unchanged, so removing Insights still
+ * blocks, with or without a Google tag.
+ *
+ *   - googletagmanager.com: the GTM container (gtm.js) and gtag.js, which
+ *     also loads GA4 and Google Ads tags.
+ *   - google-analytics.com: the same Google Analytics tag family (the older
+ *     analytics.js and the GA collect endpoints a gtag.js setup calls). Same
+ *     tag, same reason, so the same severity.
+ *   - GOOGLE_TAG_PACKAGES: the same Google Analytics tag, loaded through a
+ *     package instead of a <script>. Same severity, so an agent is never
+ *     pushed toward a raw script just to pass the check. react-ga and
+ *     vue-gtag still need React or Vue, which stay errors under
+ *     stack.frontend-framework.
+ *
+ * With `--hipaa` every one of them is an ERROR again: a HIPAA project loads
+ * no third-party script (prompts.ts HIPAA section in the Chipp platform).
+ * The finding key is the same in both modes (`stack.analytics:<host>`), so
+ * the publish baseline treats it the same way. Every other analytics host
+ * and SDK above (PostHog, Mixpanel, Segment, session replay, ...) stays an
+ * error for every project.
+ */
+const GOOGLE_TAG_HOSTS = new Set(["googletagmanager.com", "google-analytics.com"]);
+const GOOGLE_TAG_PACKAGES = ["react-ga", "react-ga4", "vue-gtag", "@google-analytics/"];
+const GOOGLE_TAG_KEEP_INSIGHTS =
+  "Keep Chipp Insights mounted (the chipp-insights middleware in app.ts and the Insights modules): " +
+  "Chipp's analytics and self-healing read it, and a Google tag does not replace it. " +
+  "Read the container or measurement id from an env or config value, never hard-code it.";
+const HIPAA_NO_THIRD_PARTY =
+  "This is a HIPAA project: it may load no third-party script, tag manager or analytics SDK.";
+
+/**
+ * Script files where a Google tag host is also looked for, besides page
+ * files. Why: the container id is a runtime setting (builder env vars reach
+ * the pod, not the image build), so the supported way to add GTM is a server
+ * middleware that writes the snippet into HTML responses, the same way the
+ * Chipp Insights middleware adds its beacon. Without this, `--hipaa` would
+ * miss a GTM snippet that lives in a .ts file. Limited to app code (app.ts,
+ * src/, web/src/, landing/src/) and never tests, so scripts/conformance.ts
+ * itself (it names these hosts) is not a finding. Every other script host
+ * keeps the page-file scan only.
+ */
+function isGoogleTagSource(rel: string): boolean {
+  if (!/\.(ts|js|mts|mjs)$/.test(rel)) return false;
+  if (/(^|\/)__tests__\//.test(rel) || /[._]test\.[mc]?[jt]s$/.test(rel)) return false;
+  return rel === "app.ts" || ["src/", "web/src/", "landing/src/"].some((p) => rel.startsWith(p));
+}
 
 /** Packages allowed only in one folder (Astro runs the public site in landing/). */
 const ALLOWED_ONLY_UNDER: Record<string, string> = { astro: "landing/", "@astrojs/": "landing/" };
@@ -1042,6 +1105,8 @@ export interface RunOptions {
   root: string;
   /** Error keys that were already live; `"*"` grandfathers every error. */
   baseline?: Set<string> | "*";
+  /** A HIPAA project: Google tags are errors, not warnings (see GOOGLE_TAG_HOSTS). */
+  hipaa?: boolean;
 }
 
 export async function runConformance(opts: RunOptions): Promise<ConformanceReport> {
@@ -1138,6 +1203,21 @@ export async function runConformance(opts: RunOptions): Promise<ConformanceRepor
         message: `${name} (${hit.rule.what}) is a dev dependency in ${where}.`,
         fix: `Remove it unless a build tool needs it. The app uses ${hit.rule.keep}.`,
         file: where,
+      });
+      return;
+    }
+    if (GOOGLE_TAG_PACKAGES.some((p) => matches(name, p))) {
+      add({
+        rule: hit.rule.rule,
+        subject: name,
+        severity: opts.hipaa ? "error" : "warning",
+        message: opts.hipaa
+          ? `${name} is a Google Analytics package (${where}${line ? `:${line}` : ""}). ${HIPAA_NO_THIRD_PARTY}`
+          : `${name} is a Google Analytics package (${where}${line ? `:${line}` : ""}). ` +
+            "Google tags are allowed next to Chipp Insights.",
+        fix: opts.hipaa ? `Remove ${name}. Chipp Insights is the only analytics here.` : GOOGLE_TAG_KEEP_INSIGHTS,
+        file: where,
+        line,
       });
       return;
     }
@@ -1298,11 +1378,31 @@ export async function runConformance(opts: RunOptions): Promise<ConformanceRepor
         });
       }
     }
-    if (PAGE_EXT.some((x) => rel.endsWith(x))) {
+    const isPage = PAGE_EXT.some((x) => rel.endsWith(x));
+    if (isPage || isGoogleTagSource(rel)) {
       for (const { rule, host } of SCRIPT_HOSTS) {
+        // Outside page files only the Google tag hosts are looked for (see isGoogleTagSource).
+        if (!isPage && !GOOGLE_TAG_HOSTS.has(host)) continue;
         const idx = text.indexOf(host);
         if (idx < 0) continue;
         const kind = STACK_RULES.find((r) => r.rule === rule)!;
+        if (GOOGLE_TAG_HOSTS.has(host)) {
+          add({
+            rule,
+            subject: host,
+            severity: opts.hipaa ? "error" : "warning",
+            message: opts.hipaa
+              ? `${rel}:${lineOf(text, idx)} loads ${host} (a Google tag). ${HIPAA_NO_THIRD_PARTY}`
+              : `${rel}:${lineOf(text, idx)} loads ${host} (a Google tag). ` +
+                "Google Tag Manager and Google Analytics are allowed next to Chipp Insights.",
+            fix: opts.hipaa
+              ? `Remove the ${host} script. Chipp Insights is the only analytics here, and Chipp strips personal data from it.`
+              : GOOGLE_TAG_KEEP_INSIGHTS,
+            file: rel,
+            line: lineOf(text, idx),
+          });
+          continue;
+        }
         add({
           rule,
           subject: host,
@@ -1437,10 +1537,13 @@ export function formatSummary(report: ConformanceReport): string {
   return lines.join("\n");
 }
 
-function parseArgs(args: string[]): { root: string; json: boolean; baseline?: Set<string> | "*"; help: boolean } {
+function parseArgs(
+  args: string[],
+): { root: string; json: boolean; baseline?: Set<string> | "*"; hipaa: boolean; help: boolean } {
   let root = ".";
   let json = false;
   let help = false;
+  let hipaa = false;
   let baseline: Set<string> | "*" | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -1451,6 +1554,7 @@ function parseArgs(args: string[]): { root: string; json: boolean; baseline?: Se
       return v;
     };
     if (a === "--json") json = true;
+    else if (a === "--hipaa") hipaa = true;
     else if (a === "--help" || a === "-h") help = true;
     else if (a === "--root" || a.startsWith("--root=")) root = value("--root");
     else if (a === "--baseline" || a.startsWith("--baseline=")) {
@@ -1458,17 +1562,17 @@ function parseArgs(args: string[]): { root: string; json: boolean; baseline?: Se
       baseline = v === "*" ? "*" : new Set(v.split(",").map((s) => s.trim()).filter(Boolean));
     } else throw new Error(`unknown argument: ${a}`);
   }
-  return { root, json, baseline, help };
+  return { root, json, baseline, hipaa, help };
 }
 
 if (import.meta.main) {
   try {
     const args = parseArgs(Deno.args);
     if (args.help) {
-      console.log("Usage: deno run --allow-read scripts/conformance.ts [--json] [--root <dir>] [--baseline <keys|*>]");
+      console.log("Usage: deno run --allow-read scripts/conformance.ts [--json] [--root <dir>] [--baseline <keys|*>] [--hipaa]");
       Deno.exit(0);
     }
-    const report = await runConformance({ root: args.root, baseline: args.baseline });
+    const report = await runConformance({ root: args.root, baseline: args.baseline, hipaa: args.hipaa });
     console.log(args.json ? JSON.stringify(report, null, 2) : formatSummary(report));
     Deno.exit(report.ok ? 0 : 1);
   } catch (err) {
