@@ -8,7 +8,8 @@
 // put the real homepage at /app/#/.
 //
 // Run by `npm test` (scripts/placeholder-copy.test.mjs), which reads the
-// real site.json and ../web/src/routes.
+// real site.json and ../web/src/routes and prints a WARNING for what it
+// finds. It never fails CI (Hunter, 2026-12-10).
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";

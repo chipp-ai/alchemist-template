@@ -68,17 +68,18 @@ Run the production build (`cd landing && npm run build`, `cd web && npm run
 build`), start the server, and screenshot `/`. A screenshot of `/app/#/` or
 of a dev server does not show the homepage.
 
-## Enforced by `npm test`
+## Warned by `npm test` (never a failure)
 
 `landing/scripts/placeholder-copy.test.mjs` (run by `cd landing && npm test`
-and in CI) fails when:
+and in CI) prints a WARNING, and never fails, when:
 
 - the project has route files beyond the template's (`BASE_ROUTE_FILES`) or
   a stray app folder, and `site.json` still holds placeholder copy;
 - a top-level folder other than `web/` and `landing/` is a separate front
   end.
 
-A brand-new project passes: its draft copy is allowed until it has its own
+Read the WARNING lines in the test output and fix what they name. A
+brand-new project gets no warning: its draft copy is allowed until it has its own
 pages. An app-first project (`"homepage": "app"`) skips the copy check,
 because the landing site is not served. If the template gains a route, add it
 to `BASE_ROUTE_FILES`.

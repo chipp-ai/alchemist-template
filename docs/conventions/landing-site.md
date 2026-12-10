@@ -31,7 +31,8 @@ placeholder landing at `/` and put the real homepage at `/app/#/`.
 - **Verify with a production build and a screenshot of `/`,** not of
   `/app/#/` and not of the dev server.
 
-`cd landing && npm test` enforces two of these: it fails when a project
+`cd landing && npm test` warns about two of these (a WARNING line, never a
+failure): when a project
 with its own app pages still holds placeholder copy, and when a top-level
 folder other than `web/` and `landing/` is a separate front end
 (`landing/scripts/placeholder-copy.mjs`). Detail: `.claude/rules/landing.md`.

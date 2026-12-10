@@ -51,28 +51,34 @@ test("a project with only base routes is new; one more route means built on", ()
   assert.equal(projectIsBuiltOn([...BASE_ROUTE_FILES, "Orders.svelte"]), true);
 });
 
-// The real check. A new project may still hold its draft copy; a project
-// with its own app pages may not. Fix it in landing/src/content/site.json,
+// The real check on this repo, as a WARNING only (Hunter, 2026-12-10, Q155):
+// it prints what it found and never fails, so it never turns CI red or cuts
+// a paid fix ticket. A new project may still hold its draft copy; a project
+// with its own app pages should not. Fix it in landing/src/content/site.json,
 // or, for an app-first product, set "homepage": "app" there: the server
 // then serves the app at "/" and never serves this copy.
 const { site, routeFiles, strayAppFolders } = loadRepoState(REPO_ROOT);
 const builtOn = projectIsBuiltOn(routeFiles) || strayAppFolders.length > 0;
 const appFirst = site.homepage === "app";
 
-test("this repo: build only in web/ or landing/", () => {
-  assert.deepEqual(
-    strayAppFolders,
-    [],
+/** Print what was found in the test log. Never throws. */
+function warn(message) {
+  console.warn(`WARNING: ${message}`);
+}
+
+test("this repo: build only in web/ or landing/ (warning only)", () => {
+  if (strayAppFolders.length === 0) return;
+  warn(
     `These folders are separate front ends that nothing builds or deploys: ${strayAppFolders.join(", ")}. ` +
       `Build the app in web/ (served at /app, and at "/" with "homepage": "app" in site.json) and the marketing pages in landing/.`,
   );
 });
 
-test("this repo: no factory placeholder copy once the project is built on", { skip: !builtOn || appFirst }, () => {
+test("this repo: no factory placeholder copy once the project is built on (warning only)", () => {
+  if (!builtOn || appFirst) return;
   const found = findPlaceholderCopy(site);
-  assert.deepEqual(
-    found,
-    [],
+  if (found.length === 0) return;
+  warn(
     `landing/src/content/site.json still holds factory placeholder copy, but the app has its own pages. ` +
       `The landing site at "/" must describe the real product. If the app IS the homepage, set ` +
       `"homepage": "app" in site.json instead:\n  ${found.join("\n  ")}`,
