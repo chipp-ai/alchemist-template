@@ -19,8 +19,8 @@ export const TEMPLATE_PLACEHOLDER_NAME = "Your product";
 
 // The files web/src/routes has in a fresh template checkout. A project with
 // any other route file has been built on, so it is no longer new.
-// Keep in lockstep with the template: placeholder-copy.test.mjs fails in
-// the template repo when this list and web/src/routes differ.
+// When the template adds a route file to web/src/routes, add it here too,
+// or every new project counts as built on from the start.
 export const BASE_ROUTE_FILES = [
   "Dashboard.svelte",
   "Design.svelte",

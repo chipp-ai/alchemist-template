@@ -4,9 +4,8 @@
  * (`runWithViewTransition` / `navigateWithTransition`) lives in the
  * sibling `view-transitions-dom.ts`, which is never imported by a
  * `deno test` entry point — keeping `document` / `matchMedia` out of this
- * file's module graph is what makes `deno test src/__tests__/` (run
- * WITHOUT `--no-check` in CI) succeed under this repo's `deno.window`-only
- * `lib` compiler option (no `dom`).
+ * file's module graph lets a type check of a test that imports it pass
+ * under this repo's `deno.window`-only `lib` compiler option (no `dom`).
  *
  * `document.startViewTransition` is unsupported in a large chunk of
  * browsers (Firefox, Safari < 18) and must never be used when the user

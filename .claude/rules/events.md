@@ -108,7 +108,7 @@ export async function stopEventConsumer(): Promise<void>;  // resolves after the
 ```
 
 Started from `main.ts` inside the `runsBackgroundWork` block (the api pod,
-same place as the other loops) and listed in `src/__tests__/worker-role.test.ts`.
+same place as the other loops).
 Each tick, on a `setTimeout` chain that never overlaps and never dies:
 
 1. `acquireLock("event-consumer", EVENTS_LOCK_TTL_S)`; another pod holds it: skip the tick. The lock carries an owner token, is refreshed every third of its (short) TTL while the tick runs, and is released with a compare-and-delete, so a dead holder or a Redis blip stalls peers for one TTL at most.
@@ -282,6 +282,5 @@ dead letter, idempotency, stale requeue, sync),
 `src/__tests__/services/event-consumer.test.ts` (loop, nudge, webhooks,
 URL validation, signature, retention),
 `src/__tests__/routes/events-inbox.test.ts` (auth, idempotency, schema).
-`src/__tests__/events-guidance.test.ts` pins this file and the hub section.
 A new handler gets a test that runs it twice on the same event and asserts
 the second run changed nothing.

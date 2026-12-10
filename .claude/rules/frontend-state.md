@@ -24,9 +24,8 @@ Router key, not per-page watches". This spoke carries the mechanics.
 2. **`web/src/App.svelte` keys every `<Router>`** on
    `` `${contextSwitch.epoch}:${$location}` ``. A tenant switch or a path
    change destroys and remounts the routed page, so its `onMount` loaders
-   run again. Both `<Router>` mounts stay inside that key; a lint test
-   (`src/__tests__/routes/context-switch-remount-lint.test.ts`) fails
-   the build if one moves out.
+   run again. Both `<Router>` mounts stay inside that key: a `<Router>`
+   outside it keeps the old tenant's data on screen after a switch.
 3. **`runContextSwitch()`** (`web/src/lib/context-switch.svelte.ts`) runs
    every registered store reset, calls `resetQueries()` to drop the whole
    `createQuery` cache, then bumps `contextSwitch.epoch`. The bump is last

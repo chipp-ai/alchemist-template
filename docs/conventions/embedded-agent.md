@@ -36,7 +36,6 @@ chat. Overview of what the agent already does: https://chipp.ai/docs/guides/alch
 server tasks with no conversation: extract, classify, summarize, draft one
 text. Never import an AI provider SDK, call a provider's API host, or ask
 for `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`.
-`src/__tests__/no-custom-ai-chat.test.ts` fails the build when code does.
 
 ## Embedded agent tools: register them for every feature
 

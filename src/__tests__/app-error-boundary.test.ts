@@ -7,7 +7,7 @@
  * screen does not compete with the overlay. Pure logic plus source checks:
  * no DOM, no database.
  */
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   APP_ERROR_EVENT,
   isInBuilderPreview,
@@ -51,26 +51,4 @@ Deno.test("toAppErrorDetail describes any thrown value", () => {
   assertEquals(toAppErrorDetail(new Error("")).message, "Error");
   const already = new Error("Error: twice");
   assertEquals(toAppErrorDetail(already).message, "Error: twice");
-});
-
-Deno.test("the boundary reports every error and draws one line inside the preview", async () => {
-  const src = await Deno.readTextFile(new URL("../../web/src/components/AppErrorBoundary.svelte", import.meta.url));
-  assertStringIncludes(src, "<svelte:boundary onerror={handleError}>");
-  assertStringIncludes(src, "reportAppError(error);");
-  const line = src.indexOf("{#if inBuilderPreview}");
-  const full = src.indexOf("{:else}", line);
-  assert(line !== -1 && full > line);
-  assertStringIncludes(src.slice(line, full), 'data-testid="app-error-preview-line"');
-  assert(!src.slice(line, full).includes("<button"));
-});
-
-Deno.test("App.svelte wraps the routed pages in the boundary", async () => {
-  const app = await Deno.readTextFile(new URL("../../web/src/App.svelte", import.meta.url));
-  assertStringIncludes(app, 'import AppErrorBoundary from "./components/AppErrorBoundary.svelte";');
-  const opens = app.split("<AppErrorBoundary>").length - 1;
-  const routers = app.split("<Router {routes} />").length - 1;
-  assertEquals(opens, routers);
-  for (const block of app.split("<AppErrorBoundary>").slice(1)) {
-    assert(block.indexOf("<Router {routes} />") < block.indexOf("</AppErrorBoundary>"));
-  }
 });

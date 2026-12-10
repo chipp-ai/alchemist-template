@@ -22,16 +22,11 @@
  *     here with EVERY key prefix that renders it. When a NEW query starts
  *     reading an entity from a new key prefix, add that prefix HERE, not
  *     at the call sites.
- *   - `REQUIRED_PREFIXES_BY_WRITE_PATH` below is enforced by
- *     `src/__tests__/routes/store-mutation-invalidation-lint.test.ts`: a
- *     store function that writes to a matching API path must invalidate
- *     every listed prefix (directly, via `invalidateEntity`, or via a
- *     helper). Add a row as soon as one entity is rendered from two
- *     different key prefixes, so the class of bug cannot come back
- *     silently.
- *
- * This file is pure data with no imports, so the lint test can import it
- * under Deno without pulling in Svelte runes.
+ *   - `REQUIRED_PREFIXES_BY_WRITE_PATH` below lists, per API write path,
+ *     every key prefix a store function that writes there must invalidate
+ *     (directly, via `invalidateEntity`, or via a helper). Add a row as
+ *     soon as one entity is rendered from two different key prefixes: a
+ *     missed prefix shows stale data after a save.
  */
 
 export const ENTITY_DEPENDENTS = {

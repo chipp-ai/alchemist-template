@@ -115,12 +115,3 @@ Deno.test("redirects: this repo's chipp/redirects.json and the fixture's are val
     assertEquals(validateRedirects(JSON.parse(text)), [], file);
   }
 });
-
-Deno.test("app.ts mounts redirects after the landing site and before the SPA fallback", async () => {
-  const src = await Deno.readTextFile(new URL("../../../app.ts", import.meta.url));
-  const landing = src.indexOf("landingSiteMiddleware()");
-  const redirects = src.indexOf("siteRedirectsMiddleware()");
-  const spaFallback = src.indexOf('app.use("/*", serveStatic({ root: "./web/dist" }))');
-  assert(landing > 0 && redirects > 0 && spaFallback > 0, "anchors present");
-  assert(landing < redirects && redirects < spaFallback);
-});

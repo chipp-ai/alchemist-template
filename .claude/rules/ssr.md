@@ -101,7 +101,7 @@ that already works without JS.
    before `</body>`.
 3. Treat `props` as untrusted in the component: check every field.
 4. Never import the SPA (main.ts, App.svelte, stores, routes) from an
-   island. `islands-entry-map.test.ts` checks this.
+   island: it would pull the whole SPA into every server-rendered page.
 
 ## Moving the SPA off "/"
 

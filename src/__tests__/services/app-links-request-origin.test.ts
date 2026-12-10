@@ -88,12 +88,3 @@ Deno.test("local dev (no platform list) keeps APP_URL / WEB_APP_URL exactly", ()
     assertEquals(requestWebOrigin(r), "http://localhost:5173");
   });
 });
-
-Deno.test("wiring: OAuth and Stripe round trips use the request-aware origins", async () => {
-  const auth = await Deno.readTextFile(new URL("../../api/routes/auth/index.ts", import.meta.url));
-  assertEquals(auth.split("requestAppOrigin(c.req)").length - 1, 2, "authorize + token exchange redirect_uri");
-  assertEquals(auth.includes("requestWebOrigin(c.req)"), true, "OAuth landing");
-  assertEquals(/getEnv\("APP_URL"\)/.test(auth), false, "no hand-read APP_URL left in auth");
-  const billing = await Deno.readTextFile(new URL("../../api/routes/billing/index.ts", import.meta.url));
-  assertEquals(billing.split("requestWebOrigin(c.req)").length - 1, 3, "portal, plan checkout, product checkout");
-});

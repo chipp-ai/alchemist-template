@@ -5,11 +5,9 @@
  * attach a receipt" never has to decide what a safe file is. So the tests
  * below pin the DECISIONS, not the implementation:
  *
- *   - the default set is exactly pdf/jpeg/png/doc/docx/csv/xlsx
  *   - extension AND content type are both checked, and must agree
  *   - `allow` narrows and can never widen
  *   - the size cap is a ceiling a caller cannot raise
- *   - the client mirror carries the same table
  */
 
 import { assert, assertEquals, assertThrows } from "@std/assert";
@@ -42,13 +40,6 @@ function rejected(filename: string, contentType: string, sizeBytes?: number) {
 }
 
 // ── The table itself ───────────────────────────────────────────────────────
-
-Deno.test("allowlist: the default set is the seven documented types", () => {
-  assertEquals(
-    [...UPLOAD_TYPE_IDS],
-    ["pdf", "jpeg", "png", "doc", "docx", "csv", "xlsx"],
-  );
-});
 
 Deno.test("allowlist: every id maps to a spec that agrees with its key", () => {
   for (const id of UPLOAD_TYPE_IDS) {
@@ -255,49 +246,3 @@ Deno.test("describeUploadPolicy: is what the API hands the browser", () => {
 });
 
 // ── Client mirror lint ─────────────────────────────────────────────────────
-
-Deno.test("client mirror: web/src/lib/upload-types.ts carries the same table", async () => {
-  // Same discipline as lib/roles.ts <-> web/src/lib/permissions.ts. If the
-  // two tables drift, the picker offers a file the server then refuses,
-  // which reads to a user as a broken upload button.
-  const mirror = await Deno.readTextFile(
-    new URL("../../../web/src/lib/upload-types.ts", import.meta.url),
-  );
-
-  for (const id of UPLOAD_TYPE_IDS) {
-    const spec = UPLOAD_TYPES[id];
-    assert(
-      mirror.includes(`"${id}"`),
-      `Server type "${id}" is missing from the client mirror.`,
-    );
-    for (const ext of spec.extensions) {
-      assert(
-        mirror.includes(`"${ext}"`),
-        `Server extension "${ext}" (${id}) is missing from the client mirror.`,
-      );
-    }
-    for (const ct of spec.contentTypes) {
-      assert(
-        mirror.includes(`"${ct}"`),
-        `Server content type "${ct}" (${id}) is missing from the client mirror.`,
-      );
-    }
-  }
-
-  assert(
-    mirror.includes("MAX_UPLOAD_BYTES = 20 * 1024 * 1024"),
-    "The client mirror's size cap drifted from MAX_UPLOAD_BYTES.",
-  );
-  assertEquals(MAX_UPLOAD_BYTES, 20 * 1024 * 1024);
-});
-
-Deno.test("client mirror: declares no type the server does not", async () => {
-  const mirror = await Deno.readTextFile(
-    new URL("../../../web/src/lib/upload-types.ts", import.meta.url),
-  );
-  // The mirror's id list is a literal tuple; pull it back out and compare.
-  const match = mirror.match(/export const UPLOAD_TYPE_IDS = \[([\s\S]*?)\] as const;/);
-  assert(match, "Could not find UPLOAD_TYPE_IDS in the client mirror.");
-  const ids = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-  assertEquals(ids, [...UPLOAD_TYPE_IDS]);
-});

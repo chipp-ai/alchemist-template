@@ -39,8 +39,7 @@ orgRoutes.post(
 
 A 4-role hierarchy lives in **one** file — `src/lib/roles.ts` on the
 server, mirrored EXACTLY in `web/src/lib/permissions.ts` on the client.
-A regression test (`src/__tests__/team.test.ts → "client mirror"`) lints
-the two files for the same capability list and roles.
+Change both in the same commit.
 
 | Role | Count | Powers |
 |---|---|---|
@@ -135,8 +134,7 @@ hard auth check. Test: `src/__tests__/routes/auth-session.test.ts`.
 followed by `POST /auth/me/email-change/confirm` (verifies the code, swaps
 the address, re-issues the session cookie). Rationale: on an OTP-login app
 an unverified swap to a typo'd address locks the user out, and lets a
-stolen session cookie durably rebind the account. A regression test in
-`src/__tests__/team.test.ts` forbids `email:` from growing back into
+stolen session cookie durably rebind the account. Never add `email:` to
 `updateMeSchema`.
 
 ## Invite flow
@@ -159,8 +157,7 @@ Frontend route: `/#/invite/:token` → `web/src/routes/InviteAccept.svelte`.
 `DELETE /members/:userId` route sets `users.organization_id = NULL` and
 `role = 'viewer'`. The user row is preserved — sessions, oauth bindings,
 and FK'd domain data persist. Re-inviting lands cleanly via the same flow.
-A regression test (`src/__tests__/team.test.ts`) lints the route for
-`organizationId: null` and forbids `db.deleteFrom("users")`.
+Never `db.deleteFrom("users")` there.
 
 Invite emails go through `src/services/email.ts → sendInviteEmail`, which
 routes through the `invite` email kind. With no SMTP the send is captured

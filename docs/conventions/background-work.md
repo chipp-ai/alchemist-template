@@ -33,6 +33,5 @@ Three things about the contract that are easy to get wrong:
   extraction on every tick in every extra pod. `reindexDocs()` re-embeds changed
   chunks, so a second pod pays for the same embeddings again.
 
-`src/__tests__/worker-role.test.ts` pins the resolution truth table (including
-the fail-open default and typo handling) and asserts every background starter in
-`main.ts` is inside the gate, so adding an ungated loop fails the suite.
+Every background starter in `main.ts` goes inside the `runsBackgroundWork`
+block. An ungated loop runs in every api pod.

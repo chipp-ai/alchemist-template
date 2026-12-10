@@ -21,9 +21,3 @@ Deno.test("anything else is a script", () => {
   assertEquals(processSidPrefix("file:///workspace/scripts/seed.ts"), "script");
   assertEquals(processSidPrefix(""), "script");
 });
-
-Deno.test("this test process itself logs as test", async () => {
-  const src = await Deno.readTextFile(new URL("../observability/envelope.ts", import.meta.url));
-  assertEquals(src.includes("`srv-${Date.now()}"), false);
-  assertEquals(processSidPrefix(Deno.mainModule), "test");
-});

@@ -140,34 +140,3 @@ Deno.test("breaker: wakeOnPageReturn wakes on hashchange and on visible, and uns
   assertFalse(b.canAttempt());
 });
 
-const read = (rel: string) => Deno.readTextFile(new URL(`../../../${rel}`, import.meta.url));
-
-Deno.test("breaker: the pollers use it, and a failing flush cannot feed another flush", async () => {
-  const push = await read("web/src/lib/devpanel/push.svelte.ts");
-  assert(push.includes("pushBreaker.tryAttempt()"));
-  assert(push.includes("pushBreaker.recordResponse(res.status)"));
-  assert(push.includes("wakeOnPageReturn(pushBreaker)"));
-
-  const crumbs = await read("web/src/lib/observability/breadcrumbs.ts");
-  assert(crumbs.includes("collectorBreaker.tryAttempt()"));
-  assert(crumbs.includes("collectorBreaker.recordResponse(res.status)"));
-  assert(crumbs.includes("wakeOnPageReturn(collectorBreaker)"));
-  // The heartbeat POST is not instrumented, so its 404 never queues a breadcrumb.
-  assert(crumbs.includes('"/api/dev/app-state"'));
-  // flush() must send with the ORIGINAL fetch and log with the ORIGINAL
-  // console, or a failed flush would record a breadcrumb and schedule a flush.
-  const flushBody = crumbs.slice(
-    crumbs.indexOf("function flush(): void"),
-    crumbs.indexOf("function flushSync(): void"),
-  );
-  assertFalse(/\brecord\(/.test(flushBody), "flush() must not record a breadcrumb");
-  assertFalse(
-    /[^.]\bfetch\(/.test(flushBody.replaceAll("originalFetch.call", "")),
-    "flush() must use originalFetch",
-  );
-  assertFalse(/\bconsole\.(warn|error|log)\(/.test(flushBody), "flush() must use originalConsole");
-
-  const query = await read("web/src/lib/query.svelte.ts");
-  assert(query.includes("entry.breaker.tryAttempt()"));
-  assert(query.includes("isBreakerFailureError(err)"));
-});

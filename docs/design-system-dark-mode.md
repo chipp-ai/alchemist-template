@@ -53,8 +53,7 @@ canvas.
   `--brand-neutral` is contractually a *light*-surface color
   (`brand-loader.js` clamps it via `isLightSurface()` before ever setting
   it), so the dark override hardcodes its own fixed dark value and never
-  references `--brand-neutral` at all. Unit-tested in
-  `src/__tests__/design-dark-mode.test.ts`.
+  references `--brand-neutral` at all.
 - **A single shared color-mix ramp reused for both themes' hover/active
   states.** The light ramp darkens on hover (mixes toward black), which
   reads as "premium" on a light surface but "washed out"/low-contrast on a

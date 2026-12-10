@@ -16,8 +16,8 @@
  * failure skips THAT island only, with a console message.
  *
  * This is a separate Vite entry from `web/src/main.ts` (the SPA). It must
- * never import main.ts, App.svelte or the stores
- * (`src/__tests__/services/islands-entry-map.test.ts` checks the sources).
+ * never import main.ts, App.svelte or the stores: that would pull the
+ * whole SPA into every server-rendered page.
  */
 import { mount, type Component } from "svelte";
 import { installBreadcrumbs } from "../lib/observability/breadcrumbs";

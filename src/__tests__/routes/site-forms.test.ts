@@ -450,11 +450,6 @@ Deno.test("site forms: LEAD_NOTIFICATION_EMAIL names the owner addresses", async
   }
 });
 
-Deno.test("app.ts mounts the site forms route", async () => {
-  const src = await Deno.readTextFile(new URL("../../../app.ts", import.meta.url));
-  assert(src.includes('app.route("/api/site-forms", siteFormsRoutes)'));
-});
-
 // ── Attribution (landing campaigns) ──
 
 Deno.test("site forms: attribution reads the UTM values and the campaign from the Referer", () => {

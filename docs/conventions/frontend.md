@@ -9,8 +9,7 @@
 signed-out visitor sees it instead of the login form), list its route key
 in `recipePublicRoutes` (`"/"`, `"/pricing"`, `"/share/:id"`, `"/docs/*"`).
 Never edit `PUBLIC_LITERAL_ROUTES`, `PUBLIC_PREFIX_ROUTES` or
-`isPublicRoute` in `routes.ts`: `src/__tests__/recipe-public-routes.test.ts`
-fails when the base sets change. Public is a UI rule only; every API call
+`isPublicRoute` in `routes.ts`. Public is a UI rule only; every API call
 behind the page still checks access on the server. Full guide:
 `docs/agent-guidance/dashboard-shell.md`.
 
@@ -22,10 +21,8 @@ typography (`--font-heading`/`--font-sans`/`--font-mono` only, never a
 literal family name), motion conventions (`prefers-reduced-motion`,
 visible-by-default reveal-on-scroll), dark mode as a user-toggled theme, and
 how to add a new component at the bar — lives in **`web/DESIGN.md`**. Read it
-before styling anything customer-facing. It is enforced by
-`src/__tests__/design-guardrails.test.ts` (no raw hex outside the token
-files, no `transition: all`, font-family only via tokens) — a violation
-fails `deno task test`.
+before styling anything customer-facing: no raw hex outside the token
+files, no `transition: all`, font-family only via tokens.
 
 ### Mobile and touch: every page works on a phone first
 
@@ -37,8 +34,6 @@ right `inputmode` / `type` / `autocomplete` on each field; `100dvh` (or
 `100svh` for a hero), never `vh`; `env(safe-area-inset-*)` on fixed and
 sticky bars; never `maximum-scale` or `user-scalable=no`. Check new pages
 at 320, 375 and 390px for sideways scroll.
-`src/__tests__/mobile-guardrails.test.ts` fails the build on the mechanical
-rules.
 
 ### Hover/interactive transitions animate ONLY compositor properties (transform, opacity)
 
@@ -130,7 +125,7 @@ template closes the class in one place, and every page relies on it:
   `` `${contextSwitch.epoch}:${$location}` ``. A tenant switch bumps the
   epoch; a path change moves `$location`; either one destroys and remounts
   the routed page, so its `onMount` loaders run again for the new context.
-  Never move a `<Router>` outside that key (a lint test fails the build).
+  Never move a `<Router>` outside that key.
 - **`runContextSwitch()`** (`web/src/lib/context-switch.svelte.ts`) is the
   switch signal: it runs every registered store reset, drops the whole
   `createQuery` cache via `resetQueries()`, then bumps the epoch. `logout()`
@@ -389,12 +384,10 @@ resolution on the person card). So:
   never to the call sites.
 - The moment one entity renders from two different prefixes, add a row to
   `REQUIRED_PREFIXES_BY_WRITE_PATH` in the same file (API path pattern,
-  required prefixes, and why). The lint
-  `src/__tests__/routes/store-mutation-invalidation-lint.test.ts` then
-  fails any store function that writes to that path without invalidating
-  every required prefix. It also fails any store write that invalidates
-  nothing at all, unless the path is in `NON_CACHED_WRITE_PATHS` with a
-  reason (auth endpoints, presign steps).
+  required prefixes, and why). Every store function that writes to that
+  path invalidates every required prefix. A store write that invalidates
+  nothing at all is a bug, unless the path is in `NON_CACHED_WRITE_PATHS`
+  with a reason (auth endpoints, presign steps).
 - Do not "fix" a stale screen by adding one more `invalidateQueries` to one
   handler. Add the prefix to the entity in the map so every mutation of
   that entity gets it, and add the `REQUIRED_PREFIXES_BY_WRITE_PATH` row so

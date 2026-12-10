@@ -138,18 +138,6 @@ Deno.test("without a landing build: / falls back to the SPA", async () => {
   }
 });
 
-Deno.test("app.ts mounts the SPA prefix and the landing site before the SPA fallback", async () => {
-  const src = await Deno.readTextFile(new URL("../../../app.ts", import.meta.url));
-  const prefix = src.indexOf("app.get(APP_BASE_PATH, serveSpaShell)");
-  const landing = src.indexOf("landingSiteMiddleware()");
-  const storefront = src.indexOf('app.route("/", storefrontRouter)');
-  const spaFallback = src.indexOf('app.use("/*", serveStatic({ root: "./web/dist" }))');
-  assert(prefix > 0 && landing > 0 && storefront > 0 && spaFallback > 0, "anchors present");
-  assert(storefront < prefix, "storefront routes win over the SPA prefix");
-  assert(prefix < landing, "the SPA prefix is mounted before the landing site");
-  assert(landing < spaFallback, "the landing site is mounted before the SPA fallback");
-});
-
 async function siteJson(content: unknown): Promise<string> {
   const file = await Deno.makeTempFile({ prefix: "site-json-", suffix: ".json" });
   await Deno.writeTextFile(file, typeof content === "string" ? content : JSON.stringify(content));

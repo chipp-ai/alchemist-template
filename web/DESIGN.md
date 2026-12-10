@@ -2,9 +2,8 @@
 
 This is the contract that keeps every project generated from this template
 at the same visual bar over time — "looks like a funded consumer startup
-built it," not "the CSS compiles." It is enforced, not just documented: see
-`src/__tests__/design-guardrails.test.ts` for the lint tests that fail CI on
-a violation.
+built it," not "the CSS compiles." Follow it on every page; review and the
+screenshot loop catch a violation.
 
 Companion reading: `docs/design-system-program.md` (the design of record for
 this system) and the per-slice design docs it links (tokens, dark mode,
@@ -43,8 +42,7 @@ site. If you're adding a whole new semantic color (a fourth status beyond
 error/success/warning/info, say), follow the exact pattern of the existing
 ramps: one "hand-picked" base hex + every shade off it via `color-mix()`.
 
-**Exemptions** (each documented at its lint site in
-`design-guardrails.test.ts`):
+**Exemptions:**
 - `web/src/components/DevPanel.svelte` — the agent/developer debug console.
   It never ships to production (`import.meta.env.PROD` gate + Vite dead-code
   elimination) and is deliberately fixed "devtool chrome," independent of
@@ -173,8 +171,8 @@ inventing a new one.
 ## Mobile and touch
 
 Most people open a generated app on a phone first. These rules hold for
-every page and component. `src/__tests__/mobile-guardrails.test.ts` fails
-`deno task test` on the mechanical ones (marked "lint").
+every page and component. The mechanical ones are marked "lint": check them
+by eye or with grep before you finish.
 
 **Taps**
 - **Hover only with a mouse (lint).** Write every `:hover` inside
@@ -237,8 +235,7 @@ every page and component. `src/__tests__/mobile-guardrails.test.ts` fails
 ## Accessibility
 
 - Every semantic color ramp is contrast-checked by the pure math in
-  `web/src/lib/color-math.ts` (WCAG relative luminance + contrast ratio),
-  unit-tested in `src/__tests__/design-tokens.test.ts`.
+  `web/src/lib/color-math.ts` (WCAG relative luminance + contrast ratio).
 - Focus-visible rings are token-driven (`--color-focus-ring`, derived from
   the live accent) and apply by default — don't override `outline: none`
   without supplying an equivalent visible focus style.
@@ -246,25 +243,15 @@ every page and component. `src/__tests__/mobile-guardrails.test.ts` fails
   `<thead>`/`<tbody>`) in every kit example; screen-reader users get the
   same navigability sighted users do.
 
-## Enforcement
+## Checklist before you finish
 
-`src/__tests__/design-guardrails.test.ts` runs on every `deno task test`
-and fails the build on:
-- a raw hex color literal in a `<style>` block or `.css` file outside
+No test enforces these rules; check them yourself on every changed page:
+- no raw hex color literal in a `<style>` block or `.css` file outside
   `app.css`/`motion.css`/`DevPanel.svelte`,
-- `transition: all` / `transition-property: all` anywhere,
-- a `font-family` declaration that isn't exactly `var(--font-heading)`,
-  `var(--font-sans)`, or `var(--font-mono)` (outside the same exemptions),
-- this file (`web/DESIGN.md`) or its reference from `CLAUDE.md` going
-  missing.
-
-`src/__tests__/mobile-guardrails.test.ts` fails it on the mobile rules
-above: a viewport meta without `viewport-fit=cover` or with
-`maximum-scale`/`user-scalable`, a `vh` unit, a `:hover` outside the hover
-media query, a `:hover` with no `:active` twin, and a text field under
-16px outside the desktop query.
-
-If a lint fires and the change is genuinely a sanctioned exception (a new
-third-party brand mark, a new dev-only tool), add it to the exemption sets
-at the top of that test file and document why here — don't just delete the
-assertion.
+- no `transition: all` / `transition-property: all`,
+- every `font-family` is exactly `var(--font-heading)`, `var(--font-sans)`,
+  or `var(--font-mono)` (outside the same exemptions),
+- the mobile rules above: a viewport meta with `viewport-fit=cover` and no
+  `maximum-scale`/`user-scalable`, no `vh` unit, every `:hover` inside the
+  hover media query with an `:active` twin, text fields at 16px or more
+  outside the desktop query.

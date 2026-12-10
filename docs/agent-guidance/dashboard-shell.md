@@ -26,15 +26,13 @@ base-owned. Use the recipe hook instead:
   The base `isPublicRoute` consults it, so a signed-out visitor sees the
   page instead of the login form, and the page renders without the
   signed-in layout. Never edit `PUBLIC_LITERAL_ROUTES`,
-  `PUBLIC_PREFIX_ROUTES` or `isPublicRoute` in `routes.ts` to do this
-  (`src/__tests__/recipe-public-routes.test.ts` fails if the base sets
-  change). Public is a UI rule only: the API must still check access.
+  `PUBLIC_PREFIX_ROUTES` or `isPublicRoute` in `routes.ts` to do this.
+  Public is a UI rule only: the API must still check access.
 
 A pack that fills the hook replaces the whole file, so it must ship a
 complete module that still exports `recipeRoutes` and `recipeNavItems`
 (`recipePublicRoutes` is optional: a pack without it builds and has no
-public pages)
-(`src/__tests__/recipe-routes-hook.test.ts` pins the hook).
+public pages).
 
 ## data-testid
 

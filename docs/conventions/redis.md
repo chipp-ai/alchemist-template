@@ -88,9 +88,9 @@ The rules:
   TTL) is the cross-pod lock. A dead holder's lock expires on its own. For a
   job tick, wrap the work in `withJobLock(name, ttlSeconds, fn)` from
   `src/lib/job-lock.ts`: it takes the Redis lock, refreshes it while `fn`
-  runs, releases it, and guards same-process overlap. A source scan
-  (`src/__tests__/no-session-advisory-lock.test.ts`) fails the build on any
-  `pg_try_advisory_lock(` / `pg_advisory_lock(` outside test provisioning.
+  runs, releases it, and guards same-process overlap. Never call
+  `pg_try_advisory_lock(` / `pg_advisory_lock(` in app code: through
+  pgbouncer a session lock leaks to whichever client gets the connection next.
 - **Key a per-IP limit on `clientIp()` from `src/lib/client-ip.ts`** (Cloudflare's
   `cf-connecting-ip`), never the first `X-Forwarded-For` entry or a cookie: the
   caller writes both. A limit that must hold (money, auth, mail) cannot be only

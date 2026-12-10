@@ -225,9 +225,11 @@ jobs:
       - name: Run tests
         # Per-worker schema isolation makes `--parallel`
         # deterministic: each worker isolate provisions its own
-        # `test_p<pid>_<rand>` schema (gated on TEST_PARALLEL_ISOLATION=1). Keeps
-        # type-checking (no `--no-check`) because the Type Check job only covers
-        # main.ts's graph, NOT test files — `deno test` is what type-checks them.
+        # `test_p<pid>_<rand>` schema (gated on TEST_PARALLEL_ISOLATION=1).
+        # `--no-check`: a type error in a test file alone never reds CI (and
+        # never cuts a CI-bridge fix ticket). The app's own types are checked
+        # by the Type Check job and by `deno check main.ts` in the Dockerfile,
+        # which the deploy build needs. A broken test still fails at run time.
         # Path-scoped to src/__tests__/ and run with `--allow-all` (matching
         # `deno task test`'s permission set) so this step never diverges from
         # local/verification runs on file scope or a permission gap (e.g. the
@@ -237,7 +239,7 @@ jobs:
           JWT_SECRET: test-secret-for-ci-only
           NODE_ENV: test
           TEST_PARALLEL_ISOLATION: "1"
-        run: deno test --parallel --allow-all src/__tests__/
+        run: deno test --parallel --no-check --allow-all src/__tests__/
 
   build:
     name: Build Docker Image

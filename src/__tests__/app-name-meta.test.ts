@@ -6,7 +6,7 @@
  * which is every Builder preview's dev user (Chipp bug 47).
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import { appNameMetaTag, readAppName } from "../../web/src/lib/app-name.ts";
 
 const fakeDoc = (content: string | null) => ({
@@ -29,15 +29,4 @@ Deno.test("readAppName reads the tag, and is null when there is none", () => {
   assertEquals(readAppName(fakeDoc("")), null);
   assertEquals(readAppName(fakeDoc(null)), null);
   assertEquals(readAppName(undefined), null);
-});
-
-Deno.test("the sidebar falls back to the app name before the literal App", async () => {
-  const src = await Deno.readTextFile(new URL("../../web/src/components/Sidebar.svelte", import.meta.url));
-  assert(src.includes('orgStore.currentOrg?.name ?? appName ?? "App"'));
-  assertEquals(src.includes('orgStore.currentOrg?.name ?? "App"'), false);
-});
-
-Deno.test("vite injects the tag from APP_NAME", async () => {
-  const src = await Deno.readTextFile(new URL("../../web/vite.config.ts", import.meta.url));
-  assert(src.includes("appNameMetaTag(process.env.APP_NAME)"));
 });

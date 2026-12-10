@@ -154,8 +154,8 @@ The whole dev router is wrapped in a guard middleware that throws
 sandbox preview script (`.alchemist/dev-preview.sh`) set it; the deploy
 image never does, so a published app answers 404 the same as if the
 routes had never been registered. Don't remove this guard: the routes
-bypass auth. `src/__tests__/routes/builder-preview-sign-in.test.ts`
-pins it.
+bypass auth. Never set `ALCHEMIST_DEV_ROUTES` in the `Dockerfile` or a
+deploy env.
 
 ### The Builder preview signs the builder in
 

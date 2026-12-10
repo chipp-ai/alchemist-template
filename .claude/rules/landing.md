@@ -80,8 +80,8 @@ and in CI) fails when:
 
 A brand-new project passes: its draft copy is allowed until it has its own
 pages. An app-first project (`"homepage": "app"`) skips the copy check,
-because the landing site is not served. If the template gains a route, update `BASE_ROUTE_FILES`; the test
-fails in the template repo until you do.
+because the landing site is not served. If the template gains a route, add it
+to `BASE_ROUTE_FILES`.
 
 ## Brand colors
 

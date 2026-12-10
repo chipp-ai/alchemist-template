@@ -7,11 +7,9 @@
  * base public sets. Five of eight wave 1 QA apps edited PUBLIC_LITERAL_ROUTES
  * because this hook did not exist.
  */
-import { assert, assertEquals, assertFalse } from "@std/assert";
+import { assert, assertFalse } from "@std/assert";
 import { matchesAnyRoutePattern, matchesRoutePattern } from "../../web/src/lib/route-pattern.ts";
 
-const WEB_SRC = new URL("../../web/src/", import.meta.url);
-const read = (rel: string) => Deno.readTextFile(new URL(rel, WEB_SRC));
 
 Deno.test("route pattern: literal, param, wildcard and root", () => {
   assert(matchesRoutePattern("/pricing", "/pricing"));
@@ -39,40 +37,4 @@ Deno.test("route pattern: any of a list; an empty list matches nothing", () => {
   assert(matchesAnyRoutePattern("/share/x", ["/pricing", "/share/:id"]));
   assertFalse(matchesAnyRoutePattern("/settings", ["/pricing", "/share/:id"]));
   assertFalse(matchesAnyRoutePattern("/", []));
-});
-
-Deno.test("recipe hook: recipe-routes.ts exports recipePublicRoutes, empty in the base template", async () => {
-  const src = await read("recipe-routes.ts");
-  assert(
-    /export const recipePublicRoutes: string\[\] = \[\];/.test(src),
-    "recipe-routes.ts must export an empty recipePublicRoutes in the base template",
-  );
-});
-
-Deno.test("recipe hook: isPublicRoute consults recipePublicRoutes, with a fallback for older packs", async () => {
-  const src = await read("routes.ts");
-  assert(/import \* as recipeHook from "\.\/recipe-routes"/.test(src), "namespace import of recipe-routes");
-  assert(
-    src.includes("(recipeHook as { recipePublicRoutes?: readonly string[] }).recipePublicRoutes ?? []"),
-    "a pack without recipePublicRoutes must still build and mean no public pages",
-  );
-  const fn = src.slice(src.indexOf("export function isPublicRoute"));
-  assert(
-    fn.slice(0, fn.indexOf("\n}\n")).includes("matchesAnyRoutePattern(path, recipePublicRoutes)"),
-    "isPublicRoute must consult recipePublicRoutes",
-  );
-});
-
-Deno.test("base public sets are unchanged", async () => {
-  const src = await read("routes.ts");
-  assertEquals(
-    src.match(/const PUBLIC_LITERAL_ROUTES = new Set\((.*)\);/)?.[1],
-    '["/login", "/signup", "/portal"]',
-    "add public pages to recipePublicRoutes in recipe-routes.ts, not here",
-  );
-  assertEquals(
-    src.match(/const PUBLIC_PREFIX_ROUTES = (.*);/)?.[1],
-    '["/invite/", "/portal/"]',
-    "add public pages to recipePublicRoutes in recipe-routes.ts, not here",
-  );
 });

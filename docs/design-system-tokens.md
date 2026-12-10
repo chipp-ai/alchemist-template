@@ -78,8 +78,7 @@ unchanged and covered by a source-shape lint.
 
 `normalizeHex`, `isValidHex`, `relativeLuminance`, `contrastRatio`,
 `isLightSurface`, `pickContrastText` (returns `{ color, ratio, passesAA }`).
-DOM-free so it's importable straight from a Deno test
-(`src/__tests__/design-tokens.test.ts`). `brand-loader.js` runs unbundled in
+DOM-free, so Deno code and tests can import it. `brand-loader.js` runs unbundled in
 `<head>` and can't `import` from the Vite-built `web/src` tree, so it carries
 a small duplicated copy of the same three formulas (`relativeLuminanceHex` /
 `contrastTextFor`) — documented at both call sites so the two don't drift

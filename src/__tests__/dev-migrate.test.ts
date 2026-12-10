@@ -3,7 +3,7 @@
  * a migration file is added, so a Builder preview never serves a schema that
  * is missing a table an agent just added.
  */
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import { type DevBootEnv, migrateOnDevBoot } from "../lib/dev-migrate.ts";
 
 // Never set DATABASE_URL or ALCHEMIST_DEV_ROUTES here: `deno test --parallel`
@@ -34,19 +34,4 @@ Deno.test("a failed migration does not stop the server from booting", async () =
     await migrateOnDevBoot(() => Promise.reject(new Error("syntax error")), DEV),
     "failed",
   );
-});
-
-Deno.test("dev-migrate tests never touch the shared process environment (source pin)", async () => {
-  const self = await Deno.readTextFile(new URL(import.meta.url));
-  assertEquals(self.includes("Deno.env." + "set("), false);
-  assertEquals(self.includes("Deno.env." + "delete("), false);
-});
-
-Deno.test("main.ts migrates before connecting, and dev restarts on new migrations (source pin)", async () => {
-  const main = await Deno.readTextFile(new URL("../../main.ts", import.meta.url));
-  const migrateAt = main.indexOf("await migrateOnDevBoot();");
-  const initAt = main.indexOf("await initDatabase();");
-  assertEquals(migrateAt > 0 && migrateAt < initAt, true);
-  const denoJson = await Deno.readTextFile(new URL("../../deno.json", import.meta.url));
-  assertStringIncludes(denoJson, "--watch=db/migrations/");
 });

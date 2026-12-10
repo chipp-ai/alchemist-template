@@ -7,8 +7,8 @@
  * touches the page lives in the sibling `reveal-dom.ts`, which is never
  * imported by a `deno test` entry point — keeping DOM-only globals
  * (`document`, `IntersectionObserver`, `matchMedia`, `HTMLElement`,
- * `requestAnimationFrame`) out of this file's module graph is what makes
- * `deno test src/__tests__/` (run WITHOUT `--no-check` in CI) succeed.
+ * `requestAnimationFrame`) out of this file's module graph lets a
+ * type check of a test that imports it pass without the `dom` lib.
  *
  * Fail-safe contract (docs/design-system-program.md's S1 motion section):
  * elements marked `.reveal` in web/src/motion.css are VISIBLE BY DEFAULT

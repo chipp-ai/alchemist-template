@@ -53,7 +53,19 @@ Ports, HMR and the dev routes: `CLAUDE.md` "Quick Start" and
 - **Analytics:** Chipp Insights is built in (`docs/conventions/insights.md`).
 - **Env:** read with `getEnv()` from `src/lib/env.ts`.
 
-## 4. Use what is built in
+## 4. Tests: critical behavior only
+
+- Write a test only for security, auth and tenant isolation, secrets and
+  PII, money math, or data integrity and deletion. It must run the real code
+  (call it, hit the database, assert the refusal, check the math). A bug-fix
+  test must fail on the old code.
+- Never write tests that read source files and assert on their text, exact
+  list or count checks over registries, lists kept in lockstep, ratchets or
+  baselines, snapshots, docs-drift tests or type-only tests.
+- For everything else, put the why in a comment at the code. Details:
+  `docs/conventions/testing.md` "What to test".
+
+## 5. Use what is built in
 
 - **AI chat is the embedded Chipp agent** (`chipp/agent.json`,
   `sync_chipp_agent`, `<EmbeddedAgentPanel />`). Never build a chat screen,
@@ -66,7 +78,7 @@ Ports, HMR and the dev routes: `CLAUDE.md` "Quick Start" and
 - **New learnings go into the matching `docs/conventions/` file**, never into
   `CLAUDE.md`.
 
-## 5. Publish on Chipp
+## 6. Publish on Chipp
 
 Connect the Chipp MCP server (`https://mcp.chipp.ai/mcp/build`; this repo's
 `.mcp.json` names it `chipp`). Then:
@@ -84,7 +96,7 @@ questions use `find_customer`, `get_user_journey`, `get_project_logs` and
 `docs/conventions/publishing.md`. Inside a Chipp sandbox, the platform
 releases your work; do not call `publish` there.
 
-## 6. What's next on Chipp
+## 7. What's next on Chipp
 
 - **Self-healing:** Chipp watches this app's errors and ships fixes for new ones
   (https://chipp.ai/docs/guides/alchemist-self-healing).

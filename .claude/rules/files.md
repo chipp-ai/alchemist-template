@@ -273,7 +273,7 @@ Invariants (each one is a defect someone already shipped):
   closed. Either alone is trivially spoofed, so a `.png` that declares
   itself a PDF is refused rather than picked apart. Adding a type is one
   line in `src/utils/upload-types.ts` plus the same line in the web
-  mirror; a test fails the build if they drift. Never add a second list.
+  mirror, in the same commit. Never add a second list.
 - **`allow` narrows and can never widen.** It intersects with the table,
   so a route asking for a type that is not there gets nothing.
 - **The SERVER picks the storage key** (`uploads/<orgId>/<uuid><ext>`). A

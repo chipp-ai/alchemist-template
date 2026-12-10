@@ -5,7 +5,7 @@
 These guide all code review and implementation decisions:
 
 - **DRY is important** -- flag repetition aggressively. If you see the same logic in two places, call it out.
-- **Well-tested code is non-negotiable.** Too many tests > too few tests.
+- **Test only critical behavior; comment the rest.** Tests are for security, auth and tenant isolation, secrets and PII, money math, and data integrity and deletion, and they run the real code. For anything else, write the why as a comment at the code. Rules: `docs/conventions/testing.md` "What to test".
 - **"Engineered enough"** -- not under-engineered (fragile, hacky) and not over-engineered (premature abstraction, unnecessary complexity). Find the middle.
 - **Handle real edge cases at system boundaries** (user input, external APIs, DB results) -- not phantom ones in internal code.
 - **Bias toward explicit over clever.** If a reader has to pause and think about what the code does, it is too clever.

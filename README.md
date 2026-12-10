@@ -147,7 +147,7 @@ The template ships with the foundation you'd otherwise build yourself: organizat
 
 This template was authored so AI agents (Claude Code, Codex, Cursor, Hermes, and Chipp's own agents) can extend it without ramp-up. Three things make that work:
 
-**`CLAUDE.md` at the root** is a short index: the hard rules, the commands, and one line per topic. Each topic (stack, layout, conventions, dev login flow, gotchas) lives in `docs/conventions/<topic>.md`, which an agent reads when it works in that area. Claude Code auto-loads the index on every session, so it stays under a 16,000-character budget (`src/__tests__/claude-md-budget.test.ts`). When you fork:
+**`CLAUDE.md` at the root** is a short index: the hard rules, the commands, and one line per topic. Each topic (stack, layout, conventions, dev login flow, gotchas) lives in `docs/conventions/<topic>.md`, which an agent reads when it works in that area. Claude Code auto-loads the index on every session, so it stays under a 16,000-character budget. When you fork:
 
 - Replace the project header with your product name + a real description of what it does.
 - Put anything domain-specific (e.g. "events always carry a UTC timestamp", "we never delete records -- soft-delete via `archived_at`") in the matching `docs/conventions/` file, or a new one with a line in the index.

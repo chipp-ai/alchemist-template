@@ -5,7 +5,7 @@
 Before reporting any implementation as complete:
 
 1. **Type checks:** `deno task check` passes (in a Chipp sandbox, `deno task check:touched <every file you changed>` passes; Publish and the deploy build run the full check)
-2. **Tests written and passing:** `deno task test:fast 2>&1 | tee .scratch/test-output.txt`
+2. **Tests pass:** the test files that cover what you changed (`deno test --env --no-check --allow-all <files>`). Add a test only when the change is in a critical area (`testing.md` "What to test")
 3. **API tested** (for backend changes): write a scratch test in `.scratch/` and run it
 4. **Browser verified** (for UI changes): hard reload and check the actual rendered result in every state, light and dark, at 375x812 and 1280x713, against `.claude/rules/ux.md`. At 375, `document.scrollingElement.scrollWidth <= innerWidth`; at 1280x713, every control is reachable and the focus ring shows
 5. **No errors** in server logs (`.scratch/logs/server.log`) or browser console

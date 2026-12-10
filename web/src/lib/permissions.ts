@@ -2,10 +2,9 @@
  * Client-side role + capability helpers.
  *
  * Mirrors the server's `src/lib/roles.ts` hierarchy. The two files
- * MUST stay in sync — capability gating in the API would be useless
- * if the UI couldn't predict which buttons to enable. A regression
- * test in `src/__tests__/team.test.ts` lints the two files for the
- * same capability/hierarchy shape.
+ * MUST stay in sync: when you add or change a capability in
+ * `src/lib/roles.ts`, change it here in the same commit. The server is
+ * the real gate; this copy only decides which buttons the UI shows.
  *
  * Use this module to:
  *   - Show/hide UI affordances based on the current user's role.

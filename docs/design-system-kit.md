@@ -139,8 +139,7 @@ layout or copy changes.
 - **A global-flag `RegExp` used only with `.test()` in a loop is a footgun.**
   `/pattern/g.test()` carries `lastIndex` across calls, so reusing one
   `RegExp` instance across multiple file checks in a test silently skips
-  matches on the second-and-later calls. The lint helper in
-  `src/__tests__/design-kit.test.ts` deliberately drops the `g` flag.
+  matches on the second-and-later calls. Drop the `g` flag there.
 - `--btn-loading-fg` has no effect unless the variant sets it; a future
   `.btn-*` variant that forgets it falls back to `currentColor`, which
   resolves to the forced `transparent` on `.btn[data-loading]` — the

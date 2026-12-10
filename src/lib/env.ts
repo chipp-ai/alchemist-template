@@ -12,7 +12,8 @@
  * with __setEnvForTest()/__deleteEnvForTest(). The overrides live in this
  * module's state, which is per isolate, so they never leave the test file.
  * Production never calls the __ helpers, so getEnv() is Deno.env.get() there.
- * src/__tests__/env-isolation.test.ts pins both rules.
+ * So: never call Deno.env in src/ or main.ts, and never Deno.env.set/delete
+ * in a test file. scripts/ and db/ run as their own processes and may.
  */
 
 /** A string value overrides; `null` hides the variable (as if unset). */

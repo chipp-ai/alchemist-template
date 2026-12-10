@@ -4,9 +4,8 @@
  * This module is the single source of truth for "what may a person
  * upload". Every server-side upload path calls `assertAllowedUpload()`;
  * the browser reads the same list over `GET /api/files/upload-policy`
- * and keeps `web/src/lib/upload-types.ts` as a pre-fetch mirror. A test
- * (`src/__tests__/services/upload-types.test.ts`) fails the build if the
- * mirror drifts from this table.
+ * and keeps `web/src/lib/upload-types.ts` as a pre-fetch mirror. Change
+ * that mirror in the same commit as this table.
  *
  * The check is FAIL CLOSED and it looks at BOTH signals:
  *

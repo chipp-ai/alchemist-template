@@ -21,8 +21,8 @@ route table.** The server routes stay mounted (cheap and inert when unused).
 
 - **The flags are the Builder's choice.** Never flip a `chipp-app.json` flag,
   or put placeholder copy back in `landing/src/content/site.json`, to make a
-  test pass: change the test (`src/__tests__/services/app-modules.test.ts`,
-  `landing/scripts/placeholder-copy.mjs`) so it follows the choice.
+  check pass: change the check (`landing/scripts/placeholder-copy.mjs`) so
+  it follows the choice.
 - **The ticket that sets the product name fills every `site.json`
   placeholder** ("Your product", "X is a web app."), not only `name`.
 

@@ -12,9 +12,9 @@
  *   1. `uploadPolicy()` (web/src/stores/uploads.svelte.ts) fetches
  *      `GET /api/files/upload-policy` and uses the SERVER's list once it
  *      arrives. This table is the pre-fetch fallback, not the rule.
- *   2. `src/__tests__/services/upload-types.test.ts` lints the two files
- *      for identical type ids, extensions, content types, and size cap.
- *      Drift fails the build, the same way lib/roles.ts and
+ *   2. Change this table in the same commit as
+ *      `src/utils/upload-types.ts` (same type ids, extensions, content
+ *      types and size cap), the same way lib/roles.ts and
  *      lib/permissions.ts are kept in step.
  *
  * A client-side check is a courtesy, never a control. The server refuses

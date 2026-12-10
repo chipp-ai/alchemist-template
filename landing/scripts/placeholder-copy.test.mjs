@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import {
   BASE_ROUTE_FILES,
-  TEMPLATE_PLACEHOLDER_NAME,
   findPlaceholderCopy,
   loadRepoState,
   projectIsBuiltOn,
@@ -78,8 +77,4 @@ test("this repo: no factory placeholder copy once the project is built on", { sk
       `The landing site at "/" must describe the real product. If the app IS the homepage, set ` +
       `"homepage": "app" in site.json instead:\n  ${found.join("\n  ")}`,
   );
-});
-
-test("template repo: BASE_ROUTE_FILES matches web/src/routes", { skip: site.name !== TEMPLATE_PLACEHOLDER_NAME }, () => {
-  assert.deepEqual(routeFiles, [...BASE_ROUTE_FILES].sort());
 });

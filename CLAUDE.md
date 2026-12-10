@@ -16,8 +16,7 @@ is in `docs/conventions/rule-spokes.md`).
 file.** After a correction, write the rule that prevents the mistake into the
 topic file it belongs to. When no topic fits, add a new
 `docs/conventions/<topic>.md` and one line for it in "Topics" below. This file
-has a budget of 16,000 characters; `src/__tests__/claude-md-budget.test.ts`
-fails CI above it.
+has a budget of 16,000 characters. Keep it under that.
 
 ## Writing style
 
@@ -89,16 +88,16 @@ sandbox runs `deno` under a memory guard: see `docs/conventions/testing.md`.
 - **The stack is fixed.** Hono, Svelte 5, Kysely on Postgres, `src/lib/redis.ts`, the logger in `src/lib/logger.ts`, `AppError` + `app.onError`, Chipp Insights. Never add another framework, ORM, database client, logger, error tracker or analytics SDK. `deno task conformance` errors block publish (`docs/conventions/stack-and-conformance.md`).
 - **Log with `log` from `src/lib/logger.ts`, never `console.*` in server code.** Chipp self-healing reads only the logger's lines.
 - Use `.scratch/` for ephemeral files (test scripts, debug logs, scratch data).
-- **Run `deno task check:tests` after touching ANY test file.** CI type-checks `src/__tests__/`; local runs use `--no-check`, so a type error in a test passes locally and reds CI.
+- **Write a test only for critical behavior:** security, auth and tenant isolation; secrets and PII; money math (billing, payments); data integrity and deletion. The test must run the real code (call it, hit the DB, assert the refusal, check the math). A bug-fix test must fail on the old code. Never write tests that read source files and assert on their text, exact list or count checks over registries, lists kept in lockstep, ratchets or baselines, snapshots, docs-drift tests or type-only tests. Everything else: put the why in a comment at the code, not in a test (`docs/conventions/testing.md`).
 - **Type-check the files you changed** with `deno task check:touched <file> [more files]` before you finish. Outside a Chipp sandbox, `deno task check` checks the whole app.
 - **In a Chipp sandbox, run the tests that cover every file you touched and cite deno's summary line** (`ok | N passed | 0 failed | M ignored`). A whole-repo check is refused there by the memory guard; that is the sandbox, not a fault. If the guard refuses a test run, quote its `[chipp deno-guard] refused` line; never write "tests not run" without it.
-- **Kysely aggregates take columns from the query's builder, never `db.fn`:** `.select((eb) => [eb.fn.max("col").as("x")])`. `src/__tests__/kysely-unscoped-db-fn.test.ts` fails on the bare form.
+- **Kysely aggregates take columns from the query's builder, never `db.fn`:** `.select((eb) => [eb.fn.max("col").as("x")])`. The bare form aggregates over the wrong scope.
 - **Change project files, not base files, to make a feature work.** `app.ts`, `web/src/components/Sidebar.svelte`, `src/api/routes/auth/index.ts`, `web/src/routes.ts` and `db/migrate.ts` / `db/_runner.ts` are the template's. Use the hooks they expose (`recipe-routes.ts`, `chipp-app.json`, registries). Never import template code from a moving URL; pin a commit SHA, or copy the file.
 - **Tests that create DB resources use `createIsolatedUser()`**, never the shared test user.
 - **NEVER use `--no-verify` or `--no-gpg-sign`** on any git command. If hooks fail, fix the cause.
 - **Every interactive element gets `data-testid`** as `{area}-{component}-{element}` (e.g. `settings-form-input-name`).
 - **Start the dev stack only with `./scripts/dev.sh --api-port __API_PORT__ --port __VITE_PORT__`.** Logs go to `.scratch/logs/`.
-- **Read env with `getEnv()` from `src/lib/env.ts`, never `Deno.env.get()`, in server code.** In tests use `__setEnvForTest()` / `__deleteEnvForTest()`. `src/__tests__/env-isolation.test.ts` fails CI on direct `Deno.env` use.
+- **Read env with `getEnv()` from `src/lib/env.ts`, never `Deno.env.get()`, in server code.** In tests use `__setEnvForTest()` / `__deleteEnvForTest()`. A `Deno.env.set` in one test file changes the env of every other file in the parallel run.
 - **Third-party integrations go through the Chipp hosted-integration broker first** (`src/lib/chipp-integrations.ts`). Never build a bespoke OAuth connector or ask for provider secrets for a provider the platform hosts. Live web data uses `src/lib/chipp-web-search.ts`; never ask for a search API key. Details: `docs/conventions/integrations.md`.
 - **Chat with AI is the embedded Chipp agent** (`chipp/agent.json`, `sync_chipp_agent`). Never build a chat screen, chat route or conversation model call.
 - **Built-in features are used, never rebuilt:** Stripe selling, inbound and outbound email, newsletters, spreadsheet import, the end-user portal, browser automation, social login, the API and MCP features. Read the topic file first.
@@ -114,14 +113,14 @@ Read the file before you work in that area.
 | File (`docs/conventions/`) | Read it when you |
 |---|---|
 | `architecture.md` | need the folder layout and the stack |
-| `engineering-preferences.md` | review or design code (DRY, tests, explicit over clever) |
+| `engineering-preferences.md` | review or design code (DRY, explicit over clever, when to test) |
 | `rule-spokes.md` | want the table of `.claude/rules/` spokes and their globs |
 | `api.md` | add or change a Hono route, validation, the response envelope, error handling |
 | `database.md` | write a migration or a Kysely query, or store JSONB |
 | `redis.md` | cache, lock, rate-limit or dedupe |
 | `events.md` | publish or consume a domain event, or add an outbound webhook |
 | `background-work.md` | add a job, a cron or a loop |
-| `testing.md` | write or run tests, type checks, or read env in code or tests |
+| `testing.md` | decide whether to write a test, write or run tests, type checks, or read env in code or tests |
 | `verification.md` | finish a change: the checklist, the evidence to cite, the verification tools |
 | `dev-affordances.md` | need dev login, seed, reset or introspection routes |
 | `observability.md` | debug locally (`.scratch/logs/observability.jsonl`) or a deployed app (Chipp MCP tools) |

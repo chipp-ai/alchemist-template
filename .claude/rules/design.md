@@ -122,5 +122,4 @@ panel at 1280x713, and a visible focus ring.
   colour tokens.
 - Mobile and touch rules (hover media query plus `:active`, `.icon-btn`,
   16px fields, `inputmode`, `dvh`/`svh`, safe-area insets) are in
-  `web/DESIGN.md` "Mobile and touch" and pinned by
-  `src/__tests__/mobile-guardrails.test.ts`. Follow them on every new page.
+  `web/DESIGN.md` "Mobile and touch". Follow them on every new page.

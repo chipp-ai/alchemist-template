@@ -167,9 +167,7 @@
    * Type scale — modular, ratio 1.25 (major third) off a 16px (1rem)
    * root. --text-base is step 0; each step up/down multiplies/divides
    * by 1.25. Values below are `16 * 1.25^n` converted to rem and
-   * rounded to 4 decimal places — see
-   * src/__tests__/design-tokens.test.ts for the check that keeps this
-   * honest.
+   * rounded to 4 decimal places. Keep that formula when adding a step.
    */
   --text-xs: 0.64rem; /* step -2 · 10.24px */
   --text-sm: 0.8rem; /* step -1 · 12.8px */
@@ -326,8 +324,7 @@ body {
 }
 
 /* ============================================================= */
-/* Mobile and touch (rules: web/DESIGN.md "Mobile and touch";     */
-/* pinned by src/__tests__/mobile-guardrails.test.ts)             */
+/* Mobile and touch (rules: web/DESIGN.md "Mobile and touch")      */
 /* ============================================================= */
 
 html {
@@ -1611,8 +1608,7 @@ h1, h2, h3, h4, h5, h6 {
  * :hover only exists inside (hover: hover) and (pointer: fine), so a
  * phone never shows it. Each tappable element shows this press state
  * instead. Kept last so a press wins over a hover on desktop too.
- * Every :hover selector needs its :active twin
- * (src/__tests__/mobile-guardrails.test.ts).
+ * Every :hover selector needs its :active twin.
  */
 a:active {
   text-decoration: underline;
