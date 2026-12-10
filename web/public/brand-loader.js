@@ -145,7 +145,11 @@
     }
   }
 
-  var DEFAULT_ORIGIN = "https://api.adaas.dev";
+  // The platform's public origin. The customer build bakes the live one
+  // into window.ALCHEMIST_PLATFORM_ORIGIN; this default is for a build
+  // without it. Never api.adaas.dev: that zone is blocked since 2026-11-16
+  // and answers 403 with no CORS header.
+  var DEFAULT_ORIGIN = "https://build.chipp.ai/alchemist-api";
   var origin =
     (typeof window !== "undefined" && window.ALCHEMIST_PLATFORM_ORIGIN) ||
     DEFAULT_ORIGIN;

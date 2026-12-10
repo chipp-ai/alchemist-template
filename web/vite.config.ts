@@ -29,8 +29,22 @@ export default defineConfig({
       },
     },
     {
+      // The platform origin brand-loader.js fetches brand.json from. The
+      // customer build sets ALCHEMIST_PLATFORM_ORIGIN to the live public
+      // origin; without it the loader keeps its own default. Written into
+      // <head> before the loader's deferred script runs.
+      name: "inject-alchemist-platform-origin",
+      transformIndexHtml(html: string) {
+        const origin = (process.env.ALCHEMIST_PLATFORM_ORIGIN ?? "").trim();
+        if (!/^https:\/\/[a-z0-9.-]+(:\d+)?(\/[\w./-]*)?$/i.test(origin)) return html;
+        const tag = `<script>window.ALCHEMIST_PLATFORM_ORIGIN = ${JSON.stringify(origin.replace(/\/+$/, ""))};</script>`;
+        return html.replace(/<head>/i, `<head>\n    ${tag}`);
+      },
+    },
+    {
       // The app's own name for the SPA (web/src/lib/app-name.ts), from
       // APP_NAME when Vite starts or builds. The platform sets it on the
+      // deploy build (customer-build Dockerfile) and on the
       // Builder preview's dev server. A build without it carries no tag,
       // and the sidebar keeps its own fallback.
       name: "inject-app-name",
