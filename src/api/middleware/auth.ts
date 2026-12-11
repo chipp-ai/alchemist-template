@@ -41,6 +41,10 @@ const SESSION_COOKIE = "session_id";
  * to know the policy; just call this and the right TTL gets stamped
  * into the JWT's `exp` claim.
  */
+// Never add a `sid` claim to this token or createVerificationSessionToken:
+// on *.hipaa.chipp.ai the customer-router proxy drops any `session_id`
+// cookie whose payload has `sid` (that marks Chipp's own platform session,
+// chipp-deno docs/hipaa-edge.md). Guard: src/__tests__/session-token-no-sid.test.ts.
 export async function createSessionToken(user: {
   id: string;
   email: string;
