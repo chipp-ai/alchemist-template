@@ -6,9 +6,14 @@
  * before timeout, force-logs-out at the timeout boundary. Mirrors the
  * server-side TTL stamped into the JWT (`src/utils/session-duration.ts`).
  *
- * Activation contract: only initialize when `authStore.hipaaEnabled`
- * is true. On non-HIPAA deployments this store is dead code — the
- * 30-day default JWT does the absolute-expiry job alone.
+ * Accounting mode (ACCOUNTING_MODE, 2026-12-11) reuses this store as is,
+ * with an 8-hour window: FTC Safeguards Rule 16 CFR 314.4(c) and IRS
+ * Pub 4557 / 5708 (sign out idle sessions on systems with taxpayer data).
+ * The window comes from `authStore.sessionDurationMs`.
+ *
+ * Activation contract: only initialize when `authStore.idleSignOut`
+ * is true (HIPAA or Accounting mode). Elsewhere this store is dead code:
+ * the 30-day default JWT does the absolute-expiry job alone.
  *
  * Timer model:
  *   - Each DOM activity event resets the timers (throttled to 1 / sec).
@@ -146,7 +151,7 @@ function onBroadcast(ev: MessageEvent): void {
 /**
  * Begin tracking activity + timers. Idempotent — safe to call twice.
  * Should run once after the user lands authenticated AND
- * `authStore.hipaaEnabled` is true.
+ * `authStore.idleSignOut` is true.
  */
 function init(): void {
   if (state.active) return;

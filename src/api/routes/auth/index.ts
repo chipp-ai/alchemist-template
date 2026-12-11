@@ -35,7 +35,20 @@ import {
   requireAuth,
   resolveOptionalUser,
 } from "@/api/middleware/auth.ts";
-import { getSessionDurationMs, isHipaaEnabled } from "@/utils/session-duration.ts";
+import {
+  getSessionDurationMs,
+  isAccountingModeEnabled,
+  isHipaaEnabled,
+  isIdleSignOutEnforced,
+} from "@/utils/session-duration.ts";
+import {
+  assertEmailSignInAllowed,
+  emailSignInAllowed,
+  idTokenSaysNoMfa,
+  oauthProviderAllowed,
+  SSO_REQUIRED_CODE,
+  SSO_REQUIRED_MESSAGE,
+} from "@/lib/sign-in-policy.ts";
 import { sendOtpEmail } from "@/services/email.ts";
 import {
   deleteObject,
@@ -91,13 +104,17 @@ const IS_PROD = getEnv("NODE_ENV") === "production";
 // SMTP is configured — which the platform handles automatically.
 
 authRoutes.get("/config", (c) => {
-  const providers = getConfiguredProviders().map((p) => ({
+  // Accounting mode (src/lib/sign-in-policy.ts): only the Google and
+  // Microsoft buttons, and no email-code form. The routes refuse the rest
+  // too; this only keeps the page from offering what would be refused.
+  const providers = getConfiguredProviders().filter((p) => oauthProviderAllowed(p.id)).map((p) => ({
     id: p.id,
     label: p.label,
     color: p.color,
   }));
   return c.json({
-    otpEnabled: true, // always; sender domain is platform-managed
+    // True except in Accounting mode; sender domain is platform-managed.
+    otpEnabled: emailSignInAllowed(),
     providers,
     // `googleEnabled` is kept for backward compat with any existing
     // SPA bundle that hasn't yet picked up the providers array.
@@ -332,6 +349,11 @@ const verifyOtpSchema = z.object({
 authRoutes.post("/send-otp", zValidator("json", sendOtpSchema, validationHook), async (c) => {
   const { email } = c.req.valid("json");
 
+  // Accounting mode: staff sign in with Google or Microsoft only (FTC
+  // Safeguards Rule 16 CFR 314.4(c)(5) MFA; src/lib/sign-in-policy.ts).
+  // Refuse before a code exists or a mail goes out.
+  assertEmailSignInAllowed();
+
   // Platform verification accounts sign in ONLY through the platform-signed
   // verification token. Never issue a guessable email code for them.
   if (isVerificationAccountEmail(email)) {
@@ -378,6 +400,10 @@ function refuseDisconnectedManagedUser(
  */
 authRoutes.post("/verify-otp", zValidator("json", verifyOtpSchema, validationHook), async (c) => {
   const { email, otpCode, name } = c.req.valid("json");
+
+  // Accounting mode, checked again: a code minted before the pod turned
+  // Accounting mode on must not sign anyone in after it.
+  assertEmailSignInAllowed();
 
   if (isVerificationAccountEmail(email)) {
     throw new UnauthorizedError("Invalid or expired code");
@@ -510,6 +536,8 @@ authRoutes.post("/verify-otp", zValidator("json", verifyOtpSchema, validationHoo
     user: selfUser({ ...user, organizationId: user.organizationId! }),
     organization: organization ?? null,
     hipaaEnabled: isHipaaEnabled(),
+    // HIPAA or Accounting mode: the SPA arms its idle tracker on this.
+    idleSignOut: isIdleSignOutEnforced(),
     sessionDurationMs: getSessionDurationMs(),
   });
 });
@@ -588,6 +616,8 @@ authRoutes.get("/session", async (c) => {
       user: null,
       organization: null,
       hipaaEnabled: isHipaaEnabled(),
+      // HIPAA or Accounting mode: the SPA arms its idle tracker on this.
+      idleSignOut: isIdleSignOutEnforced(),
       sessionDurationMs: getSessionDurationMs(),
     });
   }
@@ -625,6 +655,8 @@ async function sessionBody(user: AuthUser) {
     user: selfUser(user),
     organization: org ?? null,
     hipaaEnabled: isHipaaEnabled(),
+    // HIPAA or Accounting mode: the SPA arms its idle tracker on this.
+    idleSignOut: isIdleSignOutEnforced(),
     sessionDurationMs: getSessionDurationMs(),
   };
 }
@@ -1154,6 +1186,10 @@ authRoutes.get("/:provider", (c) => {
       `${provider.label} is not configured (set ${provider.clientIdEnv} and ${provider.clientSecretEnv})`,
     );
   }
+  // Accounting mode: Google or Microsoft only (src/lib/sign-in-policy.ts).
+  if (!oauthProviderAllowed(provider.id)) {
+    throw new AppError(SSO_REQUIRED_MESSAGE, 403, SSO_REQUIRED_CODE);
+  }
 
   const state = crypto.randomUUID();
   // Cookie name is provider-suffixed so concurrent OAuth flows in
@@ -1190,6 +1226,11 @@ authRoutes.get("/:provider/callback", async (c) => {
   if (!provider) throw new BadRequestError(`Unknown OAuth provider: ${providerId}`);
   if (!isProviderConfigured(provider)) {
     throw new BadRequestError(`${provider.label} is not configured`);
+  }
+  // Accounting mode, checked again at the callback: a flow started before
+  // the pod turned Accounting mode on must not finish on GitHub or OIDC.
+  if (!oauthProviderAllowed(provider.id)) {
+    throw new AppError(SSO_REQUIRED_MESSAGE, 403, SSO_REQUIRED_CODE);
   }
 
   const code = c.req.query("code");
@@ -1241,12 +1282,30 @@ authRoutes.get("/:provider/callback", async (c) => {
 
   const tokens = await tokenResponse.json() as {
     access_token?: string;
+    id_token?: string;
     error?: string;
     error_description?: string;
   };
   if (!tokens.access_token) {
     throw new BadRequestError(
       tokens.error_description ?? tokens.error ?? "OAuth token exchange returned no access_token",
+    );
+  }
+
+  // Accounting mode: refuse a sign-in whose ID token says outright that no
+  // MFA was used (an `amr` list without "mfa"; FTC Safeguards Rule
+  // 314.4(c)(5)). A token without `amr` passes: Google never sends it, and
+  // the firm's Google or Microsoft admin console then enforces MFA. See
+  // idTokenSaysNoMfa in src/lib/sign-in-policy.ts.
+  if (isAccountingModeEnabled() && idTokenSaysNoMfa(tokens.id_token)) {
+    log.info("OAuth sign-in refused: no MFA (Accounting mode)", {
+      source: "auth",
+      feature: `oauth-${provider.id}-mfa`,
+    });
+    throw new AppError(
+      `Your ${provider.label} account signed in without 2-step verification. This app needs it. Turn on 2-step verification for your account, then sign in again.`,
+      403,
+      "MFA_REQUIRED",
     );
   }
 

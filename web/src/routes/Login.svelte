@@ -17,6 +17,12 @@
   let isSubmitting = $state(false);
   let errorMessage = $state<string | null>(null);
   let providers = $state<OAuthProviderConfig[]>([]);
+  // False in Accounting mode (src/lib/sign-in-policy.ts): staff sign in
+  // with Google or Microsoft only, so the email-code form is hidden. The
+  // server refuses the code routes too; this only stops the page offering
+  // them. Starts true so a slow /auth/config never hides the form on a
+  // normal app.
+  let otpEnabled = $state(true);
   let resendMessage = $state<string | null>(null);
   // A Chipp sign-in handoff that failed lands here with ?handoff=failed
   // (POST /api/auth/platform-handoff).
@@ -58,6 +64,7 @@
       googleEnabled?: boolean; // legacy field, ignored
     }>("/auth/config").then((data) => {
       providers = data.providers ?? [];
+      otpEnabled = data.otpEnabled !== false;
     }).catch(() => {});
 
     // ?autodev=1 → fire dev-login automatically. Older Chipp preview
@@ -182,8 +189,23 @@
 
     {#if handoffFailed && !errorMessage}
       <div class="alert alert-warning" data-testid="login-alert-handoff-failed">
-        That sign-in link expired or was already used. Sign in with your email.
+        {#if otpEnabled}
+          That sign-in link expired or was already used. Sign in with your email.
+        {:else}
+          This app needs a Google or Microsoft account. Sign in with one below.
+        {/if}
       </div>
+    {/if}
+
+    {#if !otpEnabled && providers.length === 0}
+      <div class="alert alert-warning" data-testid="login-alert-no-sso">
+        This app allows only Google or Microsoft sign-in, and neither is set up
+        yet. Ask the app's owner to connect one.
+      </div>
+    {:else if !otpEnabled}
+      <p class="auth-subtitle" data-testid="login-sso-only">
+        Use your firm's Google or Microsoft account.
+      </p>
     {/if}
 
     {#if errorMessage}
@@ -192,7 +214,9 @@
       </div>
     {/if}
 
-    {#if step === 1}
+    {#if !otpEnabled}
+      <!-- Accounting mode: no email-code form, only the buttons below. -->
+    {:else if step === 1}
       <form onsubmit={handleSendOtp} class="auth-form">
         <div class="form-field">
           <label class="label" for="login-email">Email</label>
@@ -277,9 +301,11 @@
     {/if}
 
     {#if providers.length > 0 && step === 1}
-      <div class="auth-divider">
-        <span>or</span>
-      </div>
+      {#if otpEnabled}
+        <div class="auth-divider">
+          <span>or</span>
+        </div>
+      {/if}
 
       <div class="oauth-buttons">
         {#each providers as p (p.id)}
@@ -295,9 +321,13 @@
       </div>
     {/if}
 
-    <p class="auth-footer">
-      Don't have an account? <a href="#/signup" data-testid="login-link-signup">Sign up</a>
-    </p>
+    <!-- Accounting mode has no email signup: a new person signs in with
+         Google or Microsoft above, which creates the account. -->
+    {#if otpEnabled}
+      <p class="auth-footer">
+        Don't have an account? <a href="#/signup" data-testid="login-link-signup">Sign up</a>
+      </p>
+    {/if}
 
     {#if isDev && step === 1}
       <div class="dev-login-section" data-testid="login-dev-section">

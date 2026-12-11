@@ -60,16 +60,17 @@
     initRevealOnScroll();
   });
 
-  // HIPAA session-timeout: arm activity tracking + the warning modal
-  // ONLY when the customer pod was provisioned with HIPAA on (the
-  // /auth/me response carries hipaaEnabled, sourced from the pod's
-  // HIPAA_ENABLED env var). Mount/unmount the store as the user
+  // Idle sign-out: arm activity tracking + the warning modal ONLY when
+  // the customer pod was provisioned with HIPAA mode (4 h) or Accounting
+  // mode (8 h) on. The /auth/session response carries idleSignOut, sourced
+  // from the pod's HIPAA_ENABLED / ACCOUNTING_MODE env vars, and
+  // sessionDurationMs, the window the store counts down. Mount/unmount the store as the user
   // signs in / signs out so the listeners don't leak across sessions.
   $effect(() => {
     const shouldArm =
       !authStore.isLoading &&
       authStore.isAuthenticated &&
-      authStore.hipaaEnabled;
+      authStore.idleSignOut;
 
     if (shouldArm && !sessionTimeoutStore.active) {
       sessionTimeoutStore.init();

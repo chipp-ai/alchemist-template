@@ -44,6 +44,7 @@ import { setSessionCookie } from "@/api/routes/auth/index.ts";
 import { memberSyncConfig } from "@/api/routes/platform/member-sync.ts";
 import { MANAGED_BY_PLATFORM } from "@/services/platform-member-sync.service.ts";
 import { NotFoundError } from "@/utils/errors.ts";
+import { emailSignInAllowed } from "@/lib/sign-in-policy.ts";
 
 export const HANDOFF_TYP = "alch-handoff+jwt";
 export const HANDOFF_ISSUER = "chipp-alchemist";
@@ -129,6 +130,13 @@ export const platformHandoffRoutes = new Hono();
 platformHandoffRoutes.post("/", async (c) => {
   const config = memberSyncConfig();
   if (!config) throw new NotFoundError("Route not found");
+
+  // Accounting mode: the handoff trusts the person's Chipp sign-in, which
+  // can be an email code, so it is not Google or Microsoft sign-in (FTC
+  // Safeguards Rule 314.4(c)(5); src/lib/sign-in-policy.ts). Refused before
+  // the token is read or its jti claimed. The login page then shows only
+  // the Google and Microsoft buttons.
+  if (!emailSignInAllowed()) return fail(c, "sso_required");
 
   let token = "";
   let next: string | null = null;

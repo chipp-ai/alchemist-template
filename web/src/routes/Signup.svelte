@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { push } from "svelte-spa-router";
+  import { push, replace } from "svelte-spa-router";
   import { authStore } from "../stores/auth.svelte";
   import { api } from "../lib/api";
   import { oauthStartUrl, takeReturnTo } from "../lib/return-to";
@@ -19,7 +19,13 @@
   // callback writes `googleEnabled` ($state); inside an $effect that
   // write would attribute as a dep and loop the request.
   onMount(() => {
-    api.get<{ googleEnabled: boolean }>("/auth/config").then((data) => {
+    api.get<{ googleEnabled: boolean; otpEnabled?: boolean }>("/auth/config").then((data) => {
+      // Accounting mode (src/lib/sign-in-policy.ts): no email-code signup.
+      // The sign-in page's Google and Microsoft buttons create the account.
+      if (data.otpEnabled === false) {
+        replace("/login");
+        return;
+      }
       googleEnabled = data.googleEnabled;
     }).catch(() => {});
   });

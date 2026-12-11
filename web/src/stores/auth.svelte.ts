@@ -37,7 +37,14 @@ interface AuthState {
    * activity tracking + the 4-hour session-timeout warning.
    */
   hipaaEnabled: boolean;
-  /** Session TTL in ms — 4 h on HIPAA pods, 30 d otherwise. */
+  /**
+   * True when sessions end after inactivity: HIPAA mode or Accounting mode
+   * (the pod's ACCOUNTING_MODE env var; FTC Safeguards Rule 16 CFR 314,
+   * IRS Pub 4557 / 5708). The SPA arms the idle tracker on this. An older
+   * server that does not send it falls back to hipaaEnabled.
+   */
+  idleSignOut: boolean;
+  /** Session TTL in ms: 4 h on HIPAA pods, 8 h on Accounting pods, 30 d otherwise. */
   sessionDurationMs: number;
 }
 
@@ -48,6 +55,7 @@ const state = defineStore<AuthState>("auth", {
   isLoading: true,
   error: null,
   hipaaEnabled: false,
+  idleSignOut: false,
   sessionDurationMs: 30 * 24 * 60 * 60 * 1000,
 });
 
@@ -66,10 +74,12 @@ async function checkAuth(): Promise<void> {
     const data = await api.get<{
       user: User | null;
       hipaaEnabled?: boolean;
+      idleSignOut?: boolean;
       sessionDurationMs?: number;
     }>("/auth/session", { silent401: true });
     state.user = data.user;
     state.hipaaEnabled = data.hipaaEnabled ?? false;
+    state.idleSignOut = data.idleSignOut ?? state.hipaaEnabled;
     state.sessionDurationMs = data.sessionDurationMs ?? 30 * 24 * 60 * 60 * 1000;
     if (data.user) identifyChippInsightsUser(data.user.email);
   } catch (err) {
@@ -111,6 +121,7 @@ async function verifyOtp(
     const data = await api.post<{
       user: User;
       hipaaEnabled?: boolean;
+      idleSignOut?: boolean;
       sessionDurationMs?: number;
     }>("/auth/verify-otp", {
       email: email.toLowerCase().trim(),
@@ -130,6 +141,7 @@ async function verifyOtp(
     }
     state.user = data.user;
     if (data.hipaaEnabled !== undefined) state.hipaaEnabled = data.hipaaEnabled;
+    if (data.idleSignOut !== undefined) state.idleSignOut = data.idleSignOut;
     if (data.sessionDurationMs !== undefined) state.sessionDurationMs = data.sessionDurationMs;
     identifyChippInsightsUser(data.user.email);
   } catch (err) {
@@ -185,6 +197,9 @@ export const authStore = {
   },
   get hipaaEnabled() {
     return state.hipaaEnabled;
+  },
+  get idleSignOut() {
+    return state.idleSignOut;
   },
   get sessionDurationMs() {
     return state.sessionDurationMs;

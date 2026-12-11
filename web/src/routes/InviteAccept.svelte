@@ -20,6 +20,7 @@
   import { orgStore } from "../stores/organization.svelte";
   import { api, ApiError } from "../lib/api";
   import { roleLabel } from "../lib/permissions";
+  import { rememberReturnTo } from "../lib/return-to";
 
   let { params }: { params: { token?: string } } = $props();
   const token = $derived(params.token ?? "");
@@ -39,6 +40,11 @@
   let isAccepting = $state(false);
   let acceptError = $state<string | null>(null);
   let acceptSuccess = $state(false);
+  // Accounting mode (src/lib/sign-in-policy.ts): the invite link alone
+  // does not sign anyone in. The person signs in with Google or Microsoft
+  // first, comes back here, and the page accepts the invite for that
+  // signed-in account (POST /accept checks the email matches).
+  let ssoRequired = $state(false);
 
   // Pre-fill the OTP form with the invite's email so a logged-out
   // user doesn't have to retype it after clicking through.
@@ -72,7 +78,7 @@
   // passive email-link prefetch (a GET) can't consume the single-use
   // invite. Guarded so it fires once and doesn't retry on error.
   $effect(() => {
-    if (preview && !acceptSuccess && !isAccepting && !acceptError) {
+    if (preview && !acceptSuccess && !isAccepting && !acceptError && !ssoRequired) {
       acceptInvite();
     }
   });
@@ -86,7 +92,19 @@
       // proof, so the backend creates the account (if new) AND mints the
       // session cookie here — no OTP, no sign-in form. The user already
       // proved inbox control by holding the emailed token.
-      await api.post(`/invite/${encodeURIComponent(token)}/claim`);
+      try {
+        await api.post(`/invite/${encodeURIComponent(token)}/claim`);
+      } catch (err) {
+        if (!isSsoRequired(err)) throw err;
+        if (!authStore.isAuthenticated) {
+          // Not signed in: show the Google / Microsoft sign-in step.
+          ssoRequired = true;
+          return;
+        }
+        // Signed in with Google or Microsoft already: accept for this
+        // account. The server refuses a different email.
+        await api.post(`/invite/${encodeURIComponent(token)}/accept`);
+      }
       // The session cookie is now set server-side; pick it up.
       await authStore.checkAuth();
       await orgStore.fetchOrg();
@@ -103,6 +121,17 @@
     } finally {
       isAccepting = false;
     }
+  }
+
+  function isSsoRequired(err: unknown): boolean {
+    return err instanceof ApiError && err.status === 403 &&
+      (err.data as { code?: string } | null)?.code === "SSO_REQUIRED";
+  }
+
+  /** Remember this invite, then go to sign in with Google or Microsoft. */
+  function signInWithSso() {
+    rememberReturnTo(`/invite/${token}`);
+    push("/login");
   }
 
   async function signOutAndRetry() {
@@ -152,6 +181,22 @@
       </p>
       <button class="btn btn-primary" onclick={signOutAndRetry} data-testid="invite-btn-signout">
         Sign out
+      </button>
+    </div>
+  {:else if preview && ssoRequired}
+    <div class="card invite-card" data-testid="invite-sso-required">
+      <h1 class="invite-title">You're invited</h1>
+      <p>
+        <strong>{preview.invitedByName ?? preview.invitedByEmail}</strong>
+        invited you to join <strong>{preview.organizationName}</strong>
+        as <strong>{roleLabel(preview.role)}</strong>.
+      </p>
+      <p class="text-muted invite-meta">
+        This app needs a Google or Microsoft account. Sign in with the one for
+        {preview.email}, and you join right after.
+      </p>
+      <button class="btn btn-primary" onclick={signInWithSso} data-testid="invite-btn-sso">
+        Sign in to accept
       </button>
     </div>
   {:else if preview}

@@ -32,6 +32,7 @@ import { selfUser, setSessionCookie } from "@/api/routes/auth/index.ts";
 import { ForbiddenError } from "@/utils/errors.ts";
 import { acceptInvite, claimInvite, resolveInviteByToken } from "@/services/invite.service.ts";
 import { log } from "@/lib/logger.ts";
+import { assertEmailSignInAllowed } from "@/lib/sign-in-policy.ts";
 
 const inviteRoutes = new Hono();
 
@@ -49,6 +50,13 @@ const inviteRoutes = new Hono();
  */
 inviteRoutes.post("/:token/claim", async (c) => {
   const token = c.req.param("token");
+  // Accounting mode: the link proves inbox access only, one factor, so it
+  // must not mint a staff session (FTC Safeguards Rule 314.4(c)(5); see
+  // src/lib/sign-in-policy.ts). Refused before the invite is consumed or an
+  // account is created. The invite page then sends the person to sign in
+  // with Google or Microsoft and calls POST /:token/accept, which checks
+  // the signed-in email matches the invite.
+  assertEmailSignInAllowed();
   const result = await claimInvite(token);
 
   const sessionToken = await createSessionToken({
