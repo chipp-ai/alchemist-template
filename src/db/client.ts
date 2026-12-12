@@ -11,6 +11,7 @@ import { PostgresJSDialect } from "kysely-postgres-js";
 import postgres from "postgres";
 import type { Database } from "./schema.ts";
 import { getEnv } from "@/lib/env.ts";
+import { isConnectPhaseFailure, isDbConnectionLoss, noteDbConnectionLoss } from "./connection-loss.ts";
 
 // ── Connection setup ──
 
@@ -138,10 +139,18 @@ const { sql, db, configured: dbConfigured } = createDatabaseClient();
 // (exact `TypeError` message) so no genuine error is ever masked, and it is
 // scoped to non-production only — the live pod is long-lived and never hits a
 // `deno test` worker-teardown race. (Ported from a customer repo.)
+//
+// The same filter also takes every lost-connection error
+// (src/db/connection-loss.ts, Q233): a local Postgres restart under `deno
+// task dev` or a test that drops its connection raises the same unowned
+// rejection or closed-socket write, and must not end the process either.
+// Production gets this from src/lib/process-errors.ts (and the platform
+// runtime's guard), which also logs it.
 if (getEnv("NODE_ENV") !== "production") {
   const isPostgresTeardownNullWrite = (reason: unknown): boolean =>
-    reason instanceof TypeError &&
-    reason.message.includes("May not write null values to stream");
+    (reason instanceof TypeError &&
+      reason.message.includes("May not write null values to stream")) ||
+    isDbConnectionLoss(reason);
   globalThis.addEventListener("error", (event) => {
     if (isPostgresTeardownNullWrite((event as ErrorEvent).error)) {
       event.preventDefault();
@@ -290,10 +299,31 @@ export function withTimeout<T>(
   timeoutMs: number,
   fn: (trx: Kysely<Database>) => Promise<T>,
 ): Promise<T> {
-  const dbOp = db.transaction().execute(async (trx) => {
-    await kyselySql`SET LOCAL statement_timeout = ${kyselySql.raw(`'${timeoutMs}'`)}`.execute(trx);
-    return fn(trx);
-  });
+  let timedOut = false;
+  const dbOp = (async () => {
+    // Retry only when the work cannot have run (Q233, 2026-12-12: a database
+    // restart behind pgbouncer). Two cases are safe: the connection could not
+    // be OPENED (server_login_retry, refused, starting up), or it dropped
+    // before `fn` was called (only BEGIN / SET LOCAL had been sent, and an
+    // uncommitted transaction is rolled back by the server). A loss after
+    // `fn` started is never retried: a statement may have committed. The
+    // wall-clock race below still bounds the whole thing to timeoutMs.
+    for (let attempt = 1;; attempt++) {
+      let fnStarted = false;
+      try {
+        return await db.transaction().execute(async (trx) => {
+          await kyselySql`SET LOCAL statement_timeout = ${kyselySql.raw(`'${timeoutMs}'`)}`.execute(trx);
+          fnStarted = true;
+          return fn(trx);
+        });
+      } catch (err) {
+        if (isDbConnectionLoss(err)) noteDbConnectionLoss();
+        const safe = isConnectPhaseFailure(err) || (isDbConnectionLoss(err) && !fnStarted);
+        if (!safe || timedOut || attempt >= WITH_TIMEOUT_RETRY_DELAYS_MS.length + 1) throw err;
+        await new Promise((r) => setTimeout(r, WITH_TIMEOUT_RETRY_DELAYS_MS[attempt - 1]));
+      }
+    }
+  })();
 
   let timerId: ReturnType<typeof setTimeout>;
   const timer = new Promise<never>((_, reject) => {
@@ -308,8 +338,14 @@ export function withTimeout<T>(
 
   const race = Promise.race([dbOp, timer]);
   dbOp.catch(() => {});
-  return race.finally(() => clearTimeout(timerId));
+  return race.finally(() => {
+    timedOut = true;
+    clearTimeout(timerId);
+  });
 }
+
+/** Back-off between withTimeout attempts on a lost connection (3 attempts in all). */
+const WITH_TIMEOUT_RETRY_DELAYS_MS = [250, 750];
 
 /**
  * Wrap a raw postgres.js promise with a wall-clock timeout.
@@ -372,7 +408,8 @@ export async function checkDatabaseHealth(): Promise<"ok" | "degraded"> {
   try {
     await sql`SELECT 1`;
     return "ok";
-  } catch {
+  } catch (err) {
+    if (isDbConnectionLoss(err)) noteDbConnectionLoss();
     return "degraded";
   }
 }

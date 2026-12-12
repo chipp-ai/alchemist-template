@@ -64,7 +64,8 @@
  *   EVENTS_RETENTION_SWEEP_MS        default 3600000 clamp 1min..24h
  */
 
-import { isDatabaseConfigured } from "@/db/client.ts";
+import { isDatabaseConfigured, isTransientDbError } from "@/db/client.ts";
+import { isDuringDbConnectionLoss } from "@/db/connection-loss.ts";
 import {
   claimDeliveries,
   DEFAULT_HANDLER_TIMEOUT_MS,
@@ -461,7 +462,11 @@ async function tick(): Promise<void> {
     }
   } catch (err) {
     // DB / lock / claim threw. Log and reschedule; NEVER kill the loop.
-    log.error("event consumer tick failed", { source: LOG_SOURCE, feature: "tick" }, err);
+    // A database restart (connection lost, or a timeout right after one;
+    // Q233 2026-12-12, where this line paged for an 8 s restart) is a warn:
+    // the next tick reconnects. Anything else stays an error.
+    const emit = isDuringDbConnectionLoss(err, isTransientDbError) ? log.warn : log.error;
+    emit("event consumer tick failed", { source: LOG_SOURCE, feature: "tick" }, err);
   } finally {
     tickInFlight = false;
   }

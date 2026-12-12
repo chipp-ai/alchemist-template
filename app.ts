@@ -12,6 +12,7 @@ import { timing } from "hono/timing";
 import { serveStatic } from "hono/deno";
 import { AppError } from "@/utils/errors.ts";
 import { log } from "@/lib/logger.ts";
+import { isDbConnectionLoss, noteDbConnectionLoss } from "@/db/connection-loss.ts";
 import { requestTimingMiddleware } from "@/api/middleware/request-timing.ts";
 import { verificationReadOnlyGuard } from "@/api/middleware/auth.ts";
 import { apiAuthByDefault } from "@/api/middleware/route-access.ts";
@@ -78,6 +79,8 @@ type AppEnv = {
     requestId: string;
     user: AuthUser;
     organizationId: string;
+    /** Set by onError when the request failed on a lost database connection. */
+    dbConnectionLoss?: boolean;
   };
 };
 
@@ -439,6 +442,28 @@ app.onError((err, c) => {
     return c.json(
       { error: err.message, code: err.code },
       err.statusCode,
+    );
+  }
+
+  // The database connection went away (a platform database restart or
+  // failover, Q233 2026-12-12; src/db/connection-loss.ts). Not a bug in this
+  // app: answer 503 with Retry-After so clients retry, and warn instead of
+  // error, so a few seconds of database restart does not open a
+  // self-healing ticket per app. postgres.js reconnects on the next query.
+  if (isDbConnectionLoss(err)) {
+    noteDbConnectionLoss();
+    c.set("dbConnectionLoss", true);
+    log.warn("Request failed: database connection lost", {
+      source: "app",
+      feature: "db-connection-loss",
+      path: c.req.path,
+      method: c.req.method,
+      requestId: c.get("requestId"),
+    }, err);
+    c.header("Retry-After", "2");
+    return c.json(
+      { error: "The database is briefly unavailable. Try again in a moment.", code: "DB_UNAVAILABLE" },
+      503,
     );
   }
 

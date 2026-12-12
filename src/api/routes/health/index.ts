@@ -15,10 +15,18 @@
  * probe still proves the database on boot. Between real checks no query
  * runs, the pooler's idle timeout (60 s) closes the server connection, and
  * an idle app costs the database nothing.
+ *
+ * A lost database connection anywhere in the app (src/db/connection-loss.ts)
+ * drops the cached "ok" (Q233, 2026-12-12), so during a database restart
+ * /health reports db "degraded" instead of a five-minute-old "ok". /health
+ * still answers 200 then, on purpose: the app keeps serving pages and its own
+ * error answers, and a probe failure on every app at once is what turned an
+ * 8 s database restart into 502s across the fleet.
  */
 
 import { Hono } from "hono";
 import { checkDatabaseHealth } from "@/db/client.ts";
+import { lastDbConnectionLossAt } from "@/db/connection-loss.ts";
 import { getEnv } from "@/lib/env.ts";
 
 /** How long a healthy database check is reused. Longer than the pooler's 60 s idle timeout. */
@@ -41,17 +49,22 @@ export function cachedDatabaseCheck(
   check: () => Promise<DbStatus> = checkDatabaseHealth,
   now: () => number = Date.now,
   ttlMs: number = HEALTH_DB_CACHE_MS,
+  lastLossAt: () => number = lastDbConnectionLossAt,
 ): () => Promise<DbStatus> {
   let okUntil = 0;
+  let okAt = 0;
   let inFlight: Promise<DbStatus> | null = null;
   return async () => {
-    if (now() < okUntil) return "ok";
+    if (now() < okUntil && lastLossAt() <= okAt) return "ok";
     // One query at a time: concurrent probes share it.
     inFlight ??= check().finally(() => {
       inFlight = null;
     });
     const status = await inFlight;
-    if (status === "ok") okUntil = now() + ttlMs;
+    if (status === "ok") {
+      okAt = now();
+      okUntil = okAt + ttlMs;
+    }
     return status;
   };
 }

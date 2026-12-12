@@ -31,6 +31,8 @@ import { log } from "@/lib/logger.ts";
 interface TimingVariables {
   /** Route handlers can opt-out of latency tracking by setting this. */
   isStreaming?: boolean;
+  /** Set by app.onError when the request failed on a lost database connection. */
+  dbConnectionLoss?: boolean;
 }
 
 export const requestTimingMiddleware = createMiddleware<{
@@ -57,7 +59,11 @@ export const requestTimingMiddleware = createMiddleware<{
     const routePath: string = (c.req as any).routePath ?? c.req.path;
     const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
     const status = c.res?.status ?? (errorThrown ? 500 : 200);
-    const isError = status >= 500 || errorThrown !== undefined;
+    // A 503 from a lost database connection (app.onError, Q233) is a warn:
+    // the platform restarted the database, the app is not broken, and an
+    // error line per request would page and open a ticket per app.
+    const dbConnectionLoss = c.get("dbConnectionLoss") === true && errorThrown === undefined;
+    const isError = (status >= 500 && !dbConnectionLoss) || errorThrown !== undefined;
     const isStreaming = c.get("isStreaming") === true;
 
     const ctx = {
