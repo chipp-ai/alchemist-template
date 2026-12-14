@@ -1,6 +1,6 @@
 /**
  * web/src/lib/app-name.ts: the app's own name reaches the SPA as
- * `<meta name="app-name">`, and the sidebar falls back to it.
+ * `<meta name="app-name">`, and the sidebar shows it (never the org name).
  *
  * Why: the sidebar showed a literal "App" for a user with no organization,
  * which is every Builder preview's dev user (Chipp bug 47).

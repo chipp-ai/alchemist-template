@@ -3,7 +3,6 @@
   import { onMount } from "svelte";
   import { applyBrandLogos } from "../lib/brand-logo";
   import { authStore } from "../stores/auth.svelte";
-  import { orgStore } from "../stores/organization.svelte";
   import { can } from "../lib/permissions";
   import ThemeToggle from "./ThemeToggle.svelte";
   import { recipeNavItems } from "../recipe-routes";
@@ -68,15 +67,20 @@
     return currentPath.startsWith(itemPath);
   }
 
-  // The org name, else the app's own name (web/src/lib/app-name.ts), else
-  // "App". A user with no org (the Builder preview's dev user) used to see
-  // a bare "App" here.
+  // The sidebar names the APP (the brand), never the org (Hunter,
+  // 2026-12-14). It used to show orgStore.currentOrg?.name first, so every
+  // signed-in user saw their org ("Team") and a rename in the Builder never
+  // reached the sidebar. The org name belongs in a small secondary line or
+  // the account menu only when a person belongs to more than one org; in
+  // this template a user has exactly one org (users.organization_id, no
+  // switcher), so it is not shown. A recipe that adds org switching shows
+  // the current org there, not here.
   // Live: brand-loader.js publishes the platform brand name on boot and on
-  // every brand change, so a rename in the Builder shows here at once, not
-  // only after the next publish (the meta tag is baked at build).
+  // every brand change (web/src/lib/app-name.ts), so a rename shows at once,
+  // not only after the next publish (the meta tag is baked at build).
   let appName = $state(readAppName());
   $effect(() => onAppNameChange((name) => (appName = name)));
-  const sidebarName = $derived(orgStore.currentOrg?.name ?? appName ?? "App");
+  const sidebarName = $derived(appName ?? "App");
 
   onMount(applyBrandLogos);
 </script>
