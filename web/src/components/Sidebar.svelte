@@ -11,7 +11,7 @@
   import { cmsNavItems } from "../features/cms";
   import { supportNavItems } from "../features/support";
   import { moduleOn } from "../lib/app-config";
-  import { readAppName } from "../lib/app-name";
+  import { onAppNameChange, readAppName } from "../lib/app-name";
 
   // File review is admin-only. Hiding the link for everyone else is a UX
   // choice, not the control: the API gate is what enforces it.
@@ -71,7 +71,11 @@
   // The org name, else the app's own name (web/src/lib/app-name.ts), else
   // "App". A user with no org (the Builder preview's dev user) used to see
   // a bare "App" here.
-  const appName = readAppName();
+  // Live: brand-loader.js publishes the platform brand name on boot and on
+  // every brand change, so a rename in the Builder shows here at once, not
+  // only after the next publish (the meta tag is baked at build).
+  let appName = $state(readAppName());
+  $effect(() => onAppNameChange((name) => (appName = name)));
   const sidebarName = $derived(orgStore.currentOrg?.name ?? appName ?? "App");
 
   onMount(applyBrandLogos);

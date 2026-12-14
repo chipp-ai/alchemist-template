@@ -8,6 +8,10 @@
  * the look:
  *
  *   - productName      the tab title (replaces the "Loading…" placeholder)
+ *                      and the app's name in the page: <meta name="app-name">
+ *                      plus an `alchemist:app-name` window event the sidebar
+ *                      follows (web/src/lib/app-name.ts), so a rename shows
+ *                      live instead of after the next publish
  *   - logoUrl / logoUrlDark
  *                      `src` of every <img data-brand-logo="light|dark">
  *   - faviconUrl       <link rel="icon">
@@ -198,6 +202,21 @@
     if (link.getAttribute("href") !== href) link.setAttribute("href", href);
   }
 
+  function publishAppName(name) {
+    var meta = document.querySelector('meta[name="app-name"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.setAttribute("name", "app-name");
+      document.head.appendChild(meta);
+    }
+    if (meta.getAttribute("content") !== name) meta.setAttribute("content", name);
+    try {
+      window.dispatchEvent(new CustomEvent("alchemist:app-name", { detail: { name: name } }));
+    } catch (_err) {
+      // No CustomEvent (very old browser): the meta tag still carries it.
+    }
+  }
+
   function applyBrand(brand) {
     if (!brand || typeof brand !== "object") return;
     lastBrand = brand;
@@ -217,9 +236,14 @@
       }
     }
 
-    // Tab title. Without a productName, still clear "Loading…".
+    // Tab title and the app's name. Without a productName, still clear
+    // "Loading…". The name also goes into <meta name="app-name"> (read by
+    // components that mount later) and an `alchemist:app-name` event (for
+    // the ones already on screen): APP_NAME is baked into that tag at
+    // build, so a Builder rename otherwise waited for the next publish.
     if (typeof brand.productName === "string" && brand.productName.trim()) {
       document.title = brand.productName;
+      publishAppName(brand.productName.trim());
     } else if (document.title === "Loading…" || document.title === "Loading...") {
       document.title = (typeof window !== "undefined" && window.location)
         ? window.location.host

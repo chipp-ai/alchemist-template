@@ -17,6 +17,15 @@
 
 export const APP_NAME_META = "app-name";
 
+/**
+ * Fired on `window` by web/public/brand-loader.js with `{ detail: { name } }`
+ * each time the platform's brand record gives the app a name (boot, and every
+ * live `brand-updated` push). The meta tag is baked at build, so without this
+ * a rename in the Builder reached the tab title live but the sidebar only
+ * after the next publish (Battle Station support case, 2026-12-14).
+ */
+export const APP_NAME_EVENT = "alchemist:app-name";
+
 function escapeHtmlAttr(input: string): string {
   return input
     .replaceAll("&", "&amp;")
@@ -47,4 +56,27 @@ export function readAppName(
   } catch {
     return null;
   }
+}
+
+/** The minimal event target `onAppNameChange` needs (a fake in tests). */
+interface EventSourceLike {
+  addEventListener(type: string, listener: (event: Event) => void): void;
+  removeEventListener(type: string, listener: (event: Event) => void): void;
+}
+
+/**
+ * Calls `listener` with each new name brand-loader.js publishes. Returns the
+ * unsubscribe, so a Svelte `$effect(() => onAppNameChange(...))` cleans up.
+ */
+export function onAppNameChange(
+  listener: (name: string) => void,
+  target: EventSourceLike | undefined = globalThis as unknown as EventSourceLike,
+): () => void {
+  if (!target || typeof target.addEventListener !== "function") return () => {};
+  const handler = (event: Event) => {
+    const name = (event as CustomEvent<{ name?: unknown }>).detail?.name;
+    if (typeof name === "string" && name.trim()) listener(name.trim());
+  };
+  target.addEventListener(APP_NAME_EVENT, handler);
+  return () => target.removeEventListener(APP_NAME_EVENT, handler);
 }
