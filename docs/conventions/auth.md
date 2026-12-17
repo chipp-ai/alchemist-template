@@ -109,3 +109,32 @@ The redirect/callback URL is `<origin>/api/auth/<provider-id>/callback`, where `
 Getting the credentials: the client id/secret belong to the BUILDER's own IdP tenancy (their Google Cloud project, Azure app registration, Salesforce Connected App, Keycloak realm client). Request them through the platform credential-request flow (`request_human_input` / credential invite) with the exact callback URL and required scopes named in the request; the values are applied to the deployment env by the platform. NEVER paste client secrets into code, tickets, commit messages, or docs, and never invent placeholder values that ship.
 
 If a ticket asks for a provider that genuinely does not fit the generic OIDC slot (e.g. Apple's JWT-based client secret, SAML-only IdPs), add ONE registry entry mirroring the existing pattern in `src/lib/oauth-providers.ts` (see `src/__tests__/oauth-providers.test.ts`) rather than building a parallel auth path.
+
+## The app inside another site's frame
+
+An owner can let other sites show the published app in an iframe. The list is
+a Chipp project setting, not code: **Access > Embedding** on the project, or
+the `project.embed_sites` setting over the Chipp MCP. Chipp applies it at the
+edge, on the `on.chipp.ai` address and on custom domains:
+
+- It puts the listed sites in `frame-ancestors` and drops `X-Frame-Options`.
+- It keeps the app's HttpOnly cookies in copies that the browser allows in
+  that frame (`SameSite=None; Secure; Partitioned`), and hands them to the app
+  under their normal names, only for requests from the app's own pages.
+
+So never change `secureHeaders()`, add a `frame-ancestors` header, or change
+`sameSite` on the session cookie to make embedding work. `SameSite=None`
+without Chipp's check lets any site that embeds the app call its API as the
+signed-in person.
+
+What to know when you build for a framed app:
+
+- Email-code sign-in works in the frame. The person signs in once per
+  embedding site.
+- Provider pages (Google, Microsoft, SSO) refuse to load in a frame. Start
+  them with `startOAuth()` from `web/src/lib/return-to.ts`, which opens a new
+  tab when the app is framed. Never set `window.location` to a provider URL.
+- A cookie that page script reads is not kept in the frame. Use `localStorage`
+  for a page preference.
+- Links that open a new tab leave the frame, and the person is signed out
+  there unless they also signed in on the app's own address.

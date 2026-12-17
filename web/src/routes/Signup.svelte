@@ -3,7 +3,7 @@
   import { push, replace } from "svelte-spa-router";
   import { authStore } from "../stores/auth.svelte";
   import { api } from "../lib/api";
-  import { oauthStartUrl, takeReturnTo } from "../lib/return-to";
+  import { startOAuth, takeReturnTo } from "../lib/return-to";
 
   let name = $state("");
   let email = $state("");
@@ -204,7 +204,7 @@
 
       <button
         class="btn btn-secondary auth-google"
-        onclick={() => (window.location.href = oauthStartUrl("google"))}
+        onclick={() => startOAuth("google")}
         data-testid="signup-btn-google"
       >
         <svg width="18" height="18" viewBox="0 0 24 24">

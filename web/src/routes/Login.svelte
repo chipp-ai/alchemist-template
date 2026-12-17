@@ -3,7 +3,7 @@
   import { push, querystring, replace } from "svelte-spa-router";
   import { authStore } from "../stores/auth.svelte";
   import { api } from "../lib/api";
-  import { oauthStartUrl, takeReturnTo } from "../lib/return-to";
+  import { startOAuth, takeReturnTo } from "../lib/return-to";
 
   interface OAuthProviderConfig {
     id: string;
@@ -24,6 +24,8 @@
   // normal app.
   let otpEnabled = $state(true);
   let resendMessage = $state<string | null>(null);
+  // The provider sign-in opened in a new tab (the app is framed by another site).
+  let openedTab = $state(false);
   // A Chipp sign-in handoff that failed lands here with ?handoff=failed
   // (POST /api/auth/platform-handoff).
   const handoffFailed = $derived(
@@ -312,13 +314,18 @@
           <button
             class="btn btn-secondary oauth-btn"
             style="--provider-color: {p.color}"
-            onclick={() => (window.location.href = oauthStartUrl(p.id))}
+            onclick={() => (openedTab = startOAuth(p.id))}
             data-testid="login-btn-{p.id}"
           >
             {p.label}
           </button>
         {/each}
       </div>
+      {#if openedTab}
+        <p class="auth-footer" role="status" data-testid="login-oauth-new-tab">
+          Sign-in opened in a new tab. Continue there.
+        </p>
+      {/if}
     {/if}
 
     <!-- Accounting mode has no email signup: a new person signs in with

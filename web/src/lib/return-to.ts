@@ -86,3 +86,22 @@ export function oauthStartUrl(
   const next = takeReturnTo(now, store);
   return next ? `${base}?next=${encodeURIComponent(next)}` : base;
 }
+
+/**
+ * Start a provider sign-in. Google, Microsoft and most SSO pages refuse to
+ * load in a frame, so when another site embeds the app the sign-in opens in a
+ * new tab and the person continues there. Returns true when it did.
+ * See docs/conventions/auth.md, "The app inside another site's frame".
+ */
+export function startOAuth(providerId: string): boolean {
+  const url = oauthStartUrl(providerId);
+  if (globalThis.self !== globalThis.top) {
+    const tab = globalThis.open(url, "_blank");
+    if (tab) {
+      tab.opener = null;
+      return true;
+    }
+  }
+  globalThis.location.href = url;
+  return false;
+}
