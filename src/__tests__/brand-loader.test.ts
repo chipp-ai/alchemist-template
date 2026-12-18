@@ -54,10 +54,18 @@ function makeEnv(brand: Record<string, unknown>) {
     head: { appendChild: (el: FakeEl) => head.push(el) },
     getElementById: (id: string) => head.find((e) => e.id === id) ?? null,
     createElement: (tag: string) => new FakeEl(tag),
+    // The loader reads one tag this way: <meta name="app-name">.
+    querySelector: (sel: string) =>
+      sel === 'meta[name="app-name"]' ? head.find((e) => e.tag === "meta" && e.getAttribute("name") === "app-name") ?? null : null,
     querySelectorAll: (sel: string) => (sel === "img[data-brand-logo]" ? [lightLogo, darkLogo] : []),
     addEventListener: () => {},
   };
+  const appNames: string[] = [];
   const window = {
+    dispatchEvent: (e: CustomEvent<{ name: string }>) => {
+      if (e.type === "alchemist:app-name") appNames.push(e.detail.name);
+      return true;
+    },
     ALCHEMIST_PROJECT_ID: "11111111-1111-1111-1111-111111111111",
     ALCHEMIST_PLATFORM_ORIGIN: "https://platform.test",
     location: { host: "app.test" },
@@ -81,7 +89,7 @@ function makeEnv(brand: Record<string, unknown>) {
     console,
     undefined,
   );
-  return { root, head, lightLogo, darkLogo, document, fetchCalls, window };
+  return { root, head, lightLogo, darkLogo, document, fetchCalls, window, appNames };
 }
 
 const FULL_OLD_BRAND = {
@@ -157,6 +165,8 @@ Deno.test("brand-loader: title, logos, favicon and gradient still apply", async 
   await settle();
   assertEquals(env.fetchCalls[0], "https://platform.test/api/public/brand/11111111-1111-1111-1111-111111111111/brand.json");
   assertEquals(env.document.title, "Acme");
+  assertEquals(env.document.querySelector('meta[name="app-name"]')?.getAttribute("content"), "Acme");
+  assertEquals(env.appNames, ["Acme"], "the sidebar hears the name");
   assertEquals(env.lightLogo.getAttribute("src"), "https://platform.test/api/public/brand-assets/light.png");
   assertEquals(env.lightLogo.getAttribute("hidden"), null, "a logo with a src is shown");
   assertEquals(env.darkLogo.getAttribute("src"), "https://cdn.test/dark.png");
