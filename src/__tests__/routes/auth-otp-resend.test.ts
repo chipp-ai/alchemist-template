@@ -9,7 +9,12 @@
  */
 import { assert, assertEquals } from "@std/assert";
 import { dbTest, withTestServer } from "../helpers.ts";
-import { authRoutes, OTP_MAX_ATTEMPTS, OTP_TTL_MINUTES } from "@/api/routes/auth/index.ts";
+import {
+  authRoutes,
+  OTP_LIMITS,
+  OTP_MAX_ATTEMPTS,
+  OTP_TTL_MINUTES,
+} from "@/api/routes/auth/index.ts";
 import { db } from "@/db/client.ts";
 
 function buildApp() {
@@ -54,7 +59,7 @@ dbTest("otp: a resend sends the same code, never a second one", async () => {
   const email = freshEmail();
   const app = buildApp();
   try {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < OTP_LIMITS.sendPerAddress.limit; i++) {
       assertEquals((await post(app, "/api/auth/send-otp", { email })).status, 200);
     }
     assertEquals((await codesFor(email)).length, 1);
@@ -148,10 +153,10 @@ dbTest(
           401,
         );
       }
-      // Spent: even the right code no longer works, and a resend mints a new one.
+      // Spent: even the right code no longer works, and the address is locked.
       assertEquals((await post(app, "/api/auth/verify-otp", { email, otpCode: code })).status, 401);
-      await post(app, "/api/auth/send-otp", { email });
-      assertEquals((await codesFor(email)).length, 1);
+      assertEquals((await post(app, "/api/auth/send-otp", { email })).status, 429);
+      assertEquals(await codesFor(email), [code], "no new code while locked");
     } finally {
       await cleanup(email);
     }
@@ -246,7 +251,10 @@ dbTest("otp: a guess against a spent code keeps the counter", async () => {
     assertEquals((await post(app, "/api/auth/verify-otp", { email, otpCode: code })).status, 401);
     assertEquals(await attemptsFor(email), [OTP_MAX_ATTEMPTS]);
 
-    // A send replaces the spent code with a fresh one that works.
+    // Once the lock has run out, a send replaces the spent code with a fresh
+    // one that works.
+    await db.updateTable("otps").set({ expiresAt: new Date(Date.now() - 1000) })
+      .where("email", "=", email).execute();
     await post(app, "/api/auth/send-otp", { email });
     const [fresh] = await codesFor(email);
     assertEquals(await attemptsFor(email), [0]);

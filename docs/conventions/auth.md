@@ -19,7 +19,7 @@ code is in `src/api/routes/auth/index.ts`; the email copy is the `otp` kind in
   `OTP_MAX_LIFE_MINUTES` (60) after its `createdAt`. Without the cap, anyone who
   saw a code once could keep it alive forever by asking for a resend.
 - **Every route that writes or checks `otps` is limited** (`OTP_LIMITS`):
-  10 code emails per address per 15 minutes, one bucket shared by send-otp and
+  3 code emails per address per 15 minutes, one bucket shared by send-otp and
   the email-change request; 30 sends and 50 checks per client IP; 10
   email-change requests per signed-in user. The IP is `clientIp()` from
   `src/lib/client-ip.ts` (Cloudflare's `cf-connecting-ip`, never
@@ -39,8 +39,13 @@ code is in `src/api/routes/auth/index.ts`; the email copy is the `otp` kind in
   the tries left. Out of tries: "Too many wrong tries..." (or "no tries left"
   on the last miss). Each one tells the person to tap Resend code when that
   helps.
-- **5 wrong tries spend a code** (`OTP_MAX_ATTEMPTS`). A spent code stops
-  working, even if the right digits come next. The next send mints a new one.
+- **3 wrong tries spend a code and lock the address** (`OTP_MAX_ATTEMPTS`,
+  `OTP_LOCK_MINUTES`; since 2026-12-25, after a distributed brute force on a
+  customer app). A spent code stops working, even if the right digits come
+  next. The last wrong try moves the spent row's `expiresAt` to 15 minutes
+  from now (`lockSpentOtps`), and `issueOtp` refuses with 429 while a spent,
+  unexpired row exists, so no new code goes out for 15 minutes. The lock is in
+  Postgres, so it holds when the fail-open Redis limiter is down.
 - **The try limit holds under parallel guesses.** Every guess (verify-otp and
   the email-change confirm) first claims a try with `claimOtpTry`, one statement, `UPDATE otps SET attempts = attempts + 1 WHERE ...
   AND attempts < OTP_MAX_ATTEMPTS RETURNING ...`, and only a guess that got a

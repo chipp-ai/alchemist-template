@@ -13,6 +13,7 @@ import {
   _setAuthRateLimiterForTest,
   authRoutes,
   OTP_LIMITS,
+  OTP_LOCK_MINUTES,
   OTP_MAX_ATTEMPTS,
   OTP_MAX_LIFE_MINUTES,
 } from "@/api/routes/auth/index.ts";
@@ -169,7 +170,7 @@ dbTest("email-change request: a resend keeps the same code and its try count", a
     await post(app, "/api/auth/me/email-change", { email }, { cookie: me.cookie });
     const [{ otpCode: code }] = await rowsFor(email);
     const wrong = code === "000000" ? "111111" : "000000";
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < OTP_MAX_ATTEMPTS - 1; i++) {
       await post(app, "/api/auth/me/email-change/confirm", { email, otpCode: wrong }, {
         cookie: me.cookie,
       });
@@ -180,7 +181,11 @@ dbTest("email-change request: a resend keeps the same code and its try count", a
     );
     const rows = await rowsFor(email);
     assertEquals(rows.map((r) => r.otpCode), [code], "a resend sends the same code");
-    assertEquals(rows.map((r) => r.attempts), [3], "a resend never resets the tries");
+    assertEquals(
+      rows.map((r) => r.attempts),
+      [OTP_MAX_ATTEMPTS - 1],
+      "a resend never resets the tries",
+    );
   } finally {
     await cleanupOtps(email);
     await me.cleanup();
@@ -319,6 +324,88 @@ dbTest("send-otp: a resend never keeps a code alive past OTP_MAX_LIFE_MINUTES", 
       new Date(row.expiresAt).getTime() <= cap + 1000,
       `expires ${new Date(row.expiresAt).toISOString()}, cap ${new Date(cap).toISOString()}`,
     );
+  } finally {
+    await cleanupOtps(email);
+  }
+});
+
+// ── Lock after wrong tries (2026-12-25 brute force) ──
+
+dbTest(
+  "verify-otp: 3 wrong tries lock the address: no new code for OTP_LOCK_MINUTES, then a fresh one works",
+  async () => {
+    const email = freshEmail();
+    const app = buildApp();
+    // Every limiter allows, so only the Postgres lock can refuse here. The
+    // lock must hold when the fail-open Redis limiter is down.
+    _setAuthRateLimiterForTest(() => Promise.resolve({ allowed: true }));
+    try {
+      assertEquals((await post(app, "/api/auth/send-otp", { email })).status, 200);
+      const [{ otpCode: code }] = await rowsFor(email);
+      const wrong = code === "000000" ? "111111" : "000000";
+
+      // The attacker's loop: wrong, wrong, wrong. The 3rd spends the code.
+      for (let i = 0; i < 3; i++) {
+        const res = await post(app, "/api/auth/verify-otp", { email, otpCode: wrong });
+        assertEquals(res.status, 401);
+        await res.body?.cancel();
+      }
+      // The right code no longer works...
+      const late = await post(app, "/api/auth/verify-otp", { email, otpCode: code });
+      assertEquals(late.status, 401);
+      assert(String((await late.json()).error).startsWith("Too many wrong tries"));
+
+      // ...and no new code goes out, on either route that mints one.
+      const resend = await post(app, "/api/auth/send-otp", { email });
+      assertEquals(resend.status, 429);
+      assertEquals((await resend.json()).code, "RATE_LIMITED");
+      const me = await signedIn();
+      try {
+        const change = await post(app, "/api/auth/me/email-change", { email }, {
+          cookie: me.cookie,
+        });
+        assertEquals(change.status, 429);
+        await change.body?.cancel();
+      } finally {
+        await me.cleanup();
+      }
+      const rows = await rowsFor(email);
+      assertEquals(rows.map((r) => r.otpCode), [code], "no code was minted while locked");
+      const lockMs = new Date(rows[0].expiresAt).getTime() - Date.now();
+      assert(
+        lockMs > (OTP_LOCK_MINUTES - 1) * 60_000 && lockMs <= OTP_LOCK_MINUTES * 60_000,
+        `lock ends in ${Math.round(lockMs / 1000)} s`,
+      );
+
+      // When the lock runs out, the person gets a fresh code that signs in.
+      await sql`UPDATE otps SET expires_at = now() - interval '1 second' WHERE email = ${email}`
+        .execute(db);
+      assertEquals((await post(app, "/api/auth/send-otp", { email })).status, 200);
+      const [{ otpCode: fresh, attempts }] = await rowsFor(email);
+      assertEquals(attempts, 0);
+      assertEquals(
+        (await post(app, "/api/auth/verify-otp", { email, otpCode: fresh })).status,
+        200,
+      );
+    } finally {
+      _setAuthRateLimiterForTest(null);
+      await cleanupOtps(email);
+    }
+  },
+);
+
+dbTest("send-otp: a 4th code email to one address in 15 minutes is refused", async () => {
+  const email = freshEmail();
+  const app = buildApp();
+  try {
+    await withLimiter(async () => {
+      for (let i = 0; i < 3; i++) {
+        assertEquals((await post(app, "/api/auth/send-otp", { email })).status, 200);
+      }
+      const res = await post(app, "/api/auth/send-otp", { email });
+      assertEquals(res.status, 429);
+      assertEquals((await res.json()).code, "RATE_LIMITED");
+    });
   } finally {
     await cleanupOtps(email);
   }

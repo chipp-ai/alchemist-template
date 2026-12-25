@@ -164,8 +164,24 @@ export const OTP_TTL_MINUTES = 30;
  * forever by asking for a resend every half hour.
  */
 export const OTP_MAX_LIFE_MINUTES = 60;
-/** Wrong guesses a single code allows before it is spent. */
-export const OTP_MAX_ATTEMPTS = 5;
+/**
+ * Wrong guesses a single code allows before it is spent. 3 since 2026-12-25:
+ * a distributed brute force on a customer app (one UA rotating across proxies
+ * and Tor, each address looping send-otp then 2 to 3 verify-otp) showed that
+ * 5 tries plus an instant new code gave an attacker about 50 guesses per
+ * address per 15 minutes. With 3 tries and OTP_LOCK_MINUTES it is 3.
+ */
+export const OTP_MAX_ATTEMPTS = 3;
+/**
+ * After the last wrong try spends a code, the address gets no new code for
+ * this long. The lock is the spent row itself: its expiresAt moves to now +
+ * OTP_LOCK_MINUTES (lockSpentOtps) and issueOtp refuses while a spent,
+ * unexpired row exists. It lives in Postgres, not Redis, so it holds when the
+ * fail-open Redis limiter is down. The cost: someone who knows an address can
+ * keep its owner out by guessing wrong 3 times every 15 minutes. Accepted
+ * (Hunter, 2026-12-25): a locked sign-in beats a guessable one.
+ */
+export const OTP_LOCK_MINUTES = 15;
 
 /**
  * Abuse limits on every route that mints or checks a code. Guards against
@@ -182,7 +198,9 @@ export const OTP_MAX_ATTEMPTS = 5;
  *   across every address.
  */
 export const OTP_LIMITS = {
-  sendPerAddress: { limit: 10, windowSeconds: 15 * 60 },
+  // 3 code emails per address per 15 minutes (was 10 until 2026-12-25). A
+  // resend reuses the live code, so 3 covers a person who presses Resend twice.
+  sendPerAddress: { limit: 3, windowSeconds: 15 * 60 },
   sendPerIp: { limit: 30, windowSeconds: 15 * 60 },
   verifyPerIp: { limit: 50, windowSeconds: 15 * 60 },
   emailChangePerUser: { limit: 10, windowSeconds: 15 * 60 },
@@ -261,6 +279,20 @@ function generateOtp(): string {
 async function issueOtp(email: string): Promise<string> {
   const now = new Date();
   await db.deleteFrom("otps").where("email", "=", email).where("expiresAt", "<=", now).execute();
+  // Locked: a spent code that has not expired yet (lockSpentOtps). Mint
+  // nothing and send nothing until it expires.
+  const locked = await db
+    .selectFrom("otps")
+    .select("id")
+    .where("email", "=", email)
+    .where("attempts", ">=", OTP_MAX_ATTEMPTS)
+    .where("expiresAt", ">", now)
+    .executeTakeFirst();
+  if (locked) {
+    throw rateLimited(
+      `Too many wrong codes for this address. Wait ${OTP_LOCK_MINUTES} minutes, then ask for a new code.`,
+    );
+  }
   const live = await db
     .selectFrom("otps")
     .select(["id", "otpCode", "createdAt"])
@@ -297,6 +329,22 @@ async function claimOtpTry(
     .where("expiresAt", ">", new Date())
     .where("attempts", "<", OTP_MAX_ATTEMPTS)
     .returning(["id", "otpCode", "attempts"])
+    .execute();
+}
+
+/**
+ * Start the OTP_LOCK_MINUTES lock on every claimed row the last wrong guess
+ * just spent. Call it after a miss with the rows claimOtpTry returned. Parallel
+ * misses may each call it; they all write about the same time, so the lock
+ * still ends about OTP_LOCK_MINUTES after the last try.
+ */
+async function lockSpentOtps(claimed: { id: string; attempts: number }[]): Promise<void> {
+  const spent = claimed.filter((o) => o.attempts >= OTP_MAX_ATTEMPTS).map((o) => o.id);
+  if (spent.length === 0) return;
+  await db
+    .updateTable("otps")
+    .set({ expiresAt: new Date(Date.now() + OTP_LOCK_MINUTES * 60 * 1000) })
+    .where("id", "in", spent)
     .execute();
 }
 
@@ -425,20 +473,21 @@ authRoutes.post("/verify-otp", zValidator("json", verifyOtpSchema, validationHoo
     // next send replaces it, or it expires.
     throw new UnauthorizedError(
       (await hasSpentOtp(email))
-        ? "Too many wrong tries on that code. Tap Resend code to get a new one."
+        ? `Too many wrong tries on that code. Wait ${OTP_LOCK_MINUTES} minutes, then tap Resend code to get a new one.`
         : "That code has expired. Tap Resend code to get a new one.",
     );
   }
 
   const match = claimed.find((o) => o.otpCode === otpCode);
   if (!match) {
+    await lockSpentOtps(claimed);
     const left = OTP_MAX_ATTEMPTS - Math.max(...claimed.map((o) => o.attempts));
     throw new UnauthorizedError(
       left > 0
         ? `That code doesn't match. Check the code in the email. ${left} ${
           left === 1 ? "try" : "tries"
         } left.`
-        : "That code doesn't match, and there are no tries left. Tap Resend code to get a new one.",
+        : `That code doesn't match, and there are no tries left. Wait ${OTP_LOCK_MINUTES} minutes, then tap Resend code to get a new one.`,
     );
   }
 
@@ -886,6 +935,7 @@ authRoutes.post(
     }
     const match = claimed.find((o) => o.otpCode === otpCode);
     if (!match) {
+      await lockSpentOtps(claimed);
       throw new UnauthorizedError("Invalid code");
     }
     if (!(await consumeOtp(match.id, email))) {

@@ -90,9 +90,11 @@ The full contract is `docs/conventions/auth.md`, "Sign-in codes (OTP) contract".
 every change here keeps:
 
 - **A try cap is one statement.** Claim the try with
-  `UPDATE otps SET attempts = attempts + 1 WHERE email = $1 AND expires_at > now() AND attempts < 5 RETURNING ...`
+  `UPDATE otps SET attempts = attempts + 1 WHERE email = $1 AND expires_at > now() AND attempts < 3 RETURNING ...`
   (`claimOtpTry`) before the compare; no row back means refuse. Never read the
   count and increment it in a second query, and never delete a spent row.
+  The last wrong try starts the 15-minute lock (`lockSpentOtps`); `issueOtp`
+  mints nothing while a spent, unexpired row exists.
 - **Every route that writes `otps` uses the same limits.** send-otp and both
   email-change steps go through `issueOtp`, `enforceOtpSendLimits` and
   `enforceOtpVerifyLimit`: per address, per IP, per user. A resend never resets
