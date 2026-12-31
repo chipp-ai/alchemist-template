@@ -159,12 +159,24 @@ info.modules = (info.modules ?? []).filter((m) => m.specifier !== entryUrl);
 const cwdPrefix = `file://${Deno.realPathSync(".")}/`;
 const localCount = (info.modules ?? []).filter((m) => m.specifier.startsWith(cwdPrefix)).length;
 
+/**
+ * Where `runTsgoCheck` keeps its generated tsconfig and `.tsbuildinfo`, one
+ * dir per entry set, so CI (actions/cache) and local runs re-check only what
+ * changed since the last run. A missing or stale dir falls back to a cold
+ * check with the same verdict.
+ */
+function tsgoIncrementalDir(entries: string[]): string {
+  const key = [...entries].sort().join(",").replace(/[^A-Za-z0-9._,-]+/g, "_").slice(0, 80);
+  return `.scratch/tsgo-incremental/${key || "default"}`;
+}
+
 const verdict = await runTsgoCheck({
   infos: [info],
   localFileCount: localCount,
   availableMb: availableMb(),
   run,
   log: (m) => console.log(`${TAG} ${m}`),
+  incrementalDir: tsgoIncrementalDir(args),
 });
 if (verdict.kind === "fallback") await denoCheck(args, `tsgo engine not used (${verdict.reason})`);
 if (verdict.kind === "type-errors") {

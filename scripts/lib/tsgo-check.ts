@@ -265,12 +265,173 @@ export function estimateTsgoPeakMb(localFiles: number, singleThreaded: boolean):
   return singleThreaded ? 1000 + localFiles : 1500 + Math.round(localFiles * 1.1);
 }
 
-export function planTsgoMemory(localFiles: number, availableMb: number): TsgoMemoryPlan {
+/**
+ * Parallel mode only when the reading clears its estimate by this factor.
+ * The parallel estimate is a linear fit and its real peak swings with the
+ * graph's shape; single-threaded peaks lower and steadier. Ticket CI run
+ * 43634409467 (2026-11-14) planned parallel for 4,784 files at ~6762MB
+ * estimated against 6823MB available (99%); five minutes in, the runner
+ * received a shutdown signal (exit 143) and the step gave no verdict. With
+ * this margin that batch runs single-threaded (~5784MB, 85%), the mode the
+ * 5,458-file main.ts check already used on the same runner. The check is
+ * the same; only its parallelism drops when memory is tight.
+ */
+export const TSGO_PARALLEL_HEADROOM = 1.15;
+
+/**
+ * After the memory wait, the tsgo engine still runs single-threaded when the
+ * reading is at least this fraction of the single-threaded estimate
+ * (`runTsgoCheck`). The estimate is a linear fit (1000MB + 1MB per file) made
+ * to be conservative; the alternative is the `deno` engine, which cannot
+ * finish main.ts at this size inside the CI step (it OOMs at every batch
+ * size, bisects and times out: a certain red with no verdict). Misses seen so
+ * far were tiny: nightly 45550226239 (2026-11-25) needed ~6914MB for 5,914
+ * files and read 6888MB after the 14 min wait (0.4% short); land CI
+ * 45281635666 (2026-11-23) was 30MB short, while the baseline on the same
+ * graph with 6896MB available finished with tsgo in 118s. A run that really
+ * runs out is killed by a signal, which `runTsgoCheck` already turns into the
+ * same fallback as today, so this can only replace a certain timeout with a
+ * chance at a verdict.
+ */
+export const TSGO_SINGLE_STRETCH_FRACTION = 0.95;
+
+/**
+ * The stretch `runTsgoCheck` itself allows, once the memory wait is over.
+ * Lower than TSGO_SINGLE_STRETCH_FRACTION (which still decides when the wait
+ * may stop early) because after the wait the only alternative is the deno
+ * engine, a certain timeout. Nightly 48690126383 (2026-12-11, sha 38486621):
+ * main.ts reached 6,321 local files, so the estimate (~7,321MB) needed
+ * ~6,955MB at 0.95. The step ran about 28 of its 30 minutes and left no
+ * verdict: the 14 min wait, then (by every sign; the log was not readable
+ * from alchemist-chipp) the deno engine fallback to the step timeout. Two files earlier (0d88dd45, 6,319
+ * files, ~6,953MB needed) the same runner passed single-threaded at about
+ * that reading, so the real peak sits below the reading; the estimate is the
+ * conservative linear fit, and 0.90 keeps one more file from flipping a
+ * green run into a timeout. A run that truly runs out is killed by a signal,
+ * which `runTsgoCheck` turns into the same fallback as before.
+ */
+export const TSGO_AFTER_WAIT_STRETCH_FRACTION = 0.90;
+
+export function planTsgoMemory(
+  localFiles: number,
+  availableMb: number,
+  opts: { singleThreaded?: boolean } = {},
+): TsgoMemoryPlan {
+  if (opts.singleThreaded) {
+    const single = estimateTsgoPeakMb(localFiles, true);
+    return { kind: availableMb >= single ? "single-threaded" : "insufficient", estimateMb: single };
+  }
   const parallel = estimateTsgoPeakMb(localFiles, false);
-  if (availableMb >= parallel) return { kind: "parallel", estimateMb: parallel };
+  if (availableMb >= parallel * TSGO_PARALLEL_HEADROOM) {
+    return { kind: "parallel", estimateMb: parallel };
+  }
   const single = estimateTsgoPeakMb(localFiles, true);
   if (availableMb >= single) return { kind: "single-threaded", estimateMb: single };
   return { kind: "insufficient", estimateMb: single };
+}
+
+export interface WaitForTsgoMemoryOptions {
+  localFileCount: number;
+  singleThreaded?: boolean;
+  /** Ask for the estimate times this factor (an OOM retry wants more). */
+  headroom?: number;
+  /** Total time to wait. 0 reads memory once and returns. */
+  waitMs: number;
+  pollMs: number;
+  readAvailableMb: () => number;
+  log: (message: string) => void;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/**
+ * Available memory once the tsgo plan for `localFileCount` files (times
+ * `headroom`) fits, or the last reading when the wait runs out (the engine
+ * then reports "insufficient" if memory is really short). A CI runner shares
+ * its host with sibling jobs, so memory is often short for a few minutes and
+ * then frees up.
+ */
+export async function waitForTsgoMemory(opts: WaitForTsgoMemoryOptions): Promise<number> {
+  const headroom = opts.headroom ?? 1;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  const plan = (availableMb: number) =>
+    planTsgoMemory(opts.localFileCount, availableMb / headroom, {
+      singleThreaded: opts.singleThreaded,
+    });
+  // Stop waiting once memory is within TSGO_SINGLE_STRETCH_FRACTION of the
+  // single-threaded estimate: `runTsgoCheck` runs single-threaded at that
+  // level anyway, so more waiting only adds time (2026-12-04,
+  // docs/typecheck-cost-2026-12-04.md). Every nightly typecheck on
+  // GitHub-hosted runners read 6,384 to 6,672MB against a ~7,120MB estimate
+  // (6,100 files), waited the full 840 s, read ~6,950MB (no sibling job frees
+  // memory on a dedicated 7.9GB runner), and then ran in 80 to 141 s:
+  // 14 minutes of the typecheck job's ~16.5, and the longest path of the
+  // whole nightly (runs 47189297478 to 47236513708, 2026-12-03/04).
+  // Only for a first attempt: a retry that asks for headroom (> 1, after an
+  // OOM kill) wants the full amount and keeps the strict rule.
+  const fits = (availableMb: number) => {
+    const p = plan(availableMb);
+    if (p.kind !== "insufficient") return true;
+    return headroom === 1 && availableMb >= p.estimateMb * TSGO_SINGLE_STRETCH_FRACTION;
+  };
+  // PLATEAU STOP (2026-12-11, release speed). Nightly 48696381479 (sha
+  // 7c1c6e90, dedicated 7.9GB hosted runner): 6,469MB at the start, 6,945MB
+  // after 60 s, then flat (6,946 to 6,957MB) for four more minutes until it
+  // crossed the 0.95 line by 1MB at 300 s; tsgo then passed in 107 s. Five of
+  // the job's 7.5 minutes were waiting for memory no sibling job would free.
+  // So stop once the reading grew under PLATEAU_MB over the last minute AND
+  // already clears TSGO_AFTER_WAIT_STRETCH_FRACTION of the single-threaded
+  // estimate, which is exactly what `runTsgoCheck` accepts after a wait: the
+  // run goes to tsgo, never to the deno-engine fallback (a certain red). On a
+  // shared host where a sibling job is still freeing memory the reading is
+  // still climbing, so the wait goes on. First attempt only, like `fits`.
+  const PLATEAU_MB = 64;
+  const plateaued = (availableMb: number, minuteAgoMb: number | null) => {
+    if (headroom !== 1 || minuteAgoMb === null) return false;
+    if (availableMb - minuteAgoMb >= PLATEAU_MB) return false;
+    return availableMb >= plan(availableMb).estimateMb * TSGO_AFTER_WAIT_STRETCH_FRACTION;
+  };
+  const deadline = now() + Math.max(0, opts.waitMs);
+  let available = opts.readAvailableMb();
+  let announced = false;
+  const startedAt = now();
+  let lastReport = startedAt;
+  // Readings with their time, to compare against the one a minute ago.
+  const readings: { at: number; mb: number }[] = [{ at: startedAt, mb: available }];
+  const minuteAgo = (): number | null => {
+    const cutoff = now() - 60_000;
+    let found: number | null = null;
+    for (const r of readings) if (r.at <= cutoff) found = r.mb;
+    return found;
+  };
+  while (!fits(available) && !plateaued(available, minuteAgo()) && now() < deadline) {
+    if (!announced) {
+      const need = Math.round(plan(available).estimateMb * headroom);
+      opts.log(`waiting for memory (~${need}MB needed, ${Math.round(available)}MB available)`);
+      announced = true;
+    }
+    await sleep(opts.pollMs);
+    available = opts.readAvailableMb();
+    readings.push({ at: now(), mb: available });
+    // One reading a minute, so a CI log shows whether waiting ever helps.
+    if (now() - lastReport >= 60_000) {
+      lastReport = now();
+      opts.log(
+        `still waiting: ${Math.round(available)}MB available after ${
+          Math.round((lastReport - startedAt) / 1000)
+        }s`,
+      );
+    }
+  }
+  if (announced) {
+    opts.log(
+      `${Math.round(available)}MB available after the wait (${
+        Math.round((now() - startedAt) / 1000)
+      }s)`,
+    );
+  }
+  return available;
 }
 
 // ---------------------------------------------------------------------------
@@ -312,6 +473,15 @@ export interface GenerateOptions {
   info: DenoInfo;
   repoRoot: string;
   outDir: string;
+  /**
+   * Where the npm symlink tree and the remote-module mirror go (default:
+   * `outDir`). Projects that reference each other (scripts/check-packages.ts)
+   * must share one: with `preserveSymlinks`, the same npm package under two
+   * paths is two different packages to the checker, and a `postgres.Sql`
+   * from one project is not assignable to the other's (TS2345, measured
+   * 2026-12-04 before this option existed).
+   */
+  sharedDir?: string;
   /** `compilerOptions` from deno.json, passed through except `lib`/`types`. */
   denoCompilerOptions: Record<string, unknown>;
   /** Output of `deno types` (the Deno namespace + web globals). */
@@ -323,6 +493,8 @@ export interface GenerateOptions {
 export interface GeneratedProject {
   tsconfigPath: string;
   localFiles: string[];
+  /** Remote modules (jsr:, https:) mirrored for this graph, absolute paths. */
+  remoteFiles: string[];
   pathCount: number;
 }
 
@@ -426,6 +598,7 @@ function javascriptFor(p: string): string | null {
 
 export function generateTsgoProject(opts: GenerateOptions): GeneratedProject {
   const { info, repoRoot, outDir } = opts;
+  const treeDir = opts.sharedDir ?? outDir;
   const modules = new Map((info.modules ?? []).map((m) => [m.specifier, m]));
   const redirects = info.redirects ?? {};
   const npm = info.npmPackages ?? {};
@@ -437,7 +610,7 @@ export function generateTsgoProject(opts: GenerateOptions): GeneratedProject {
   };
 
   // npm: pnpm-style symlink tree into Deno's npm cache.
-  const pkgDir = (id: string) => join(outDir, "npm", escapeId(id), "node_modules", npm[id].name);
+  const pkgDir = (id: string) => join(treeDir, "npm", escapeId(id), "node_modules", npm[id].name);
   const link = (target: string, at: string) => {
     if (exists(at)) return;
     Deno.mkdirSync(dirname(at), { recursive: true });
@@ -453,7 +626,7 @@ export function generateTsgoProject(opts: GenerateOptions): GeneratedProject {
     for (const dep of pkg.dependencies ?? []) {
       const d = npm[dep];
       if (!d?.localPath) continue;
-      link(d.localPath, join(outDir, "npm", escapeId(id), "node_modules", d.name));
+      link(d.localPath, join(treeDir, "npm", escapeId(id), "node_modules", d.name));
     }
   }
 
@@ -463,11 +636,13 @@ export function generateTsgoProject(opts: GenerateOptions): GeneratedProject {
     let p = u.pathname.replace(/^\/+/, "") || "index";
     const ext = MEDIA_EXT[modules.get(url)?.mediaType ?? ""] ?? "";
     if (ext && !p.endsWith(ext)) p += ext;
-    return join(outDir, "remote", u.hostname, p);
+    return join(treeDir, "remote", u.hostname, p);
   };
+  const remoteFiles: string[] = [];
   for (const m of modules.values()) {
     if (!m.specifier.startsWith("http") || !m.local) continue;
     const dst = mirrorPath(m.specifier);
+    remoteFiles.push(dst);
     Deno.mkdirSync(dirname(dst), { recursive: true });
     const body = Deno.readFileSync(m.local);
     if (SCRIPT_MEDIA.has(m.mediaType ?? "")) {
@@ -623,7 +798,12 @@ export function generateTsgoProject(opts: GenerateOptions): GeneratedProject {
   };
   const tsconfigPath = join(outDir, "tsconfig.json");
   Deno.writeTextFileSync(tsconfigPath, JSON.stringify(tsconfig, null, 1));
-  return { tsconfigPath, localFiles, pathCount: Object.keys(paths).length };
+  return {
+    tsconfigPath,
+    localFiles,
+    remoteFiles: remoteFiles.sort(),
+    pathCount: Object.keys(paths).length,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -714,7 +894,12 @@ export async function denoInfoGraph(
     let retryReason: string;
     if (result.code !== 0) {
       if (attempt >= attempts) {
-        return { kind: "command-failed", code: result.code, stderr: result.stderr, attempts: attempt };
+        return {
+          kind: "command-failed",
+          code: result.code,
+          stderr: result.stderr,
+          attempts: attempt,
+        };
       }
       retryReason = `exited ${result.code}`;
     } else {
@@ -762,8 +947,15 @@ export type CommandRunner = (program: string, args: string[]) => Promise<Command
 export type TsgoVerdict =
   | { kind: "ok"; localFiles: number; seconds: number }
   | { kind: "type-errors"; diagnostics: TscDiagnostic[]; files: string[]; seconds: number }
-  /** No verdict: the caller must fall back to `deno check`. */
-  | { kind: "fallback"; reason: string };
+  /**
+   * No verdict: the caller must fall back to `deno check`. `signal` is set
+   * when the compiler itself was killed (the OOM killer sends SIGKILL), so a
+   * caller can tell "ran out of memory mid-check" from a broken toolchain.
+   * `insufficientMemory` is set when the graph is too big for the memory the
+   * host has even single-threaded, so a caller that can check fewer roots
+   * per run (smaller graph) may split the work and try again.
+   */
+  | { kind: "fallback"; reason: string; signal?: string; insufficientMemory?: true };
 
 /** npm package that carries the native compiler for this platform. */
 export function nativeTscPackage(os: string, arch: string): string {
@@ -815,29 +1007,42 @@ export interface RunTsgoCheckOptions {
   /** Local files in the graph (sizes the memory plan). */
   localFileCount: number;
   availableMb: number;
+  /** Force `--singleThreaded` (lower peak memory), e.g. on a retry after an OOM kill. */
+  singleThreaded?: boolean;
   run: CommandRunner;
   log: (message: string) => void;
   /** Defaults to the current directory. */
   repoRoot?: string;
+  /**
+   * Keep the generated project in this dir (created if missing, never
+   * removed) and run `tsc --incremental` with its `.tsbuildinfo` there, so
+   * the next check of the same program re-checks only what changed. The
+   * diagnostics are the same as a cold check: tsc reports a file's cached
+   * diagnostics when the file and everything it depends on is unchanged
+   * (docs/typecheck-cost-2026-12-04.md, section 4: an unchanged main.ts
+   * re-check, 198 s / 5.8GB cold, 8 s / 1.9GB warm). Unset: a temp dir,
+   * removed after the check, no `.tsbuildinfo`.
+   */
+  incrementalDir?: string;
 }
 
 /**
- * Type-check a resolved graph with the native compiler. Env knobs:
- * `TSGO_BIN` (local compiler binary), `CHECK_TSGO_CHECKERS` (thread count),
- * `CHECK_TSGO_KEEP=1` (keep the generated project for debugging).
+ * Checks that need no toolchain: a graph with module errors gets no verdict
+ * (see `denoInfoGraph`), and the engine writes a generated tsconfig, so it
+ * needs --allow-write. Returns a fallback verdict, or null to go on.
  */
-export async function runTsgoCheck(opts: RunTsgoCheckOptions): Promise<TsgoVerdict> {
-  const startedMs = Date.now();
+function tsgoPreflight(infos: DenoInfo[]): TsgoVerdict | null {
   // Defense in depth: callers should already refuse an incomplete graph
   // (see `denoInfoGraph`). If one did not, do not check it here: `deno
   // check` fetches on its own, so it either loads the module or fails loudly.
-  const moduleErrors = infoModuleErrors(opts.infos);
+  const moduleErrors = infoModuleErrors(infos);
   if (moduleErrors.length > 0) {
     return {
       kind: "fallback",
-      reason: `deno info could not load ${moduleErrors.length} module(s), so the graph is incomplete:\n${
-        formatInfoModuleErrors(moduleErrors)
-      }`.slice(0, 2000),
+      reason:
+        `deno info could not load ${moduleErrors.length} module(s), so the graph is incomplete:\n${
+          formatInfoModuleErrors(moduleErrors)
+        }`.slice(0, 2000),
     };
   }
   if (Deno.permissions.querySync({ name: "write" }).state !== "granted") {
@@ -846,16 +1051,44 @@ export async function runTsgoCheck(opts: RunTsgoCheckOptions): Promise<TsgoVerdi
       reason: "no --allow-write (the engine writes a generated tsconfig to a temp dir)",
     };
   }
-  const plan = planTsgoMemory(opts.localFileCount, opts.availableMb);
-  if (plan.kind === "insufficient") {
-    return {
-      kind: "fallback",
-      reason: `~${plan.estimateMb}MB needed for ${opts.localFileCount} files, ${
-        Math.round(opts.availableMb)
-      }MB available`,
-    };
-  }
+  return null;
+}
 
+export interface PreparedTsgoProject {
+  /** The native compiler binary (TSGO_BIN, or the pinned npm package). */
+  tscBin: string;
+  repoRoot: string;
+  /** Dir holding the generated project: a new temp dir the caller removes,
+   * or the stable `outDir` the caller passed in (kept between runs). */
+  outDir: string;
+  project: GeneratedProject;
+}
+
+/**
+ * Fetch the toolchain (native compiler + @types/node through Deno's npm
+ * cache, `deno types`) and write the generated tsconfig for `opts.infos`
+ * into a new temp dir. Shared by the whole-program check (`runTsgoCheck`,
+ * `tsc -p`) and the per-file check (`runTsgoFileCheck`, the compiler's API),
+ * so both see the exact same program. On a fallback the temp dir is already
+ * removed.
+ */
+export async function prepareTsgoProject(
+  opts: {
+    infos: DenoInfo[];
+    run: CommandRunner;
+    repoRoot?: string;
+    /**
+     * Write the project here instead of a new temp dir (created if missing,
+     * never removed, not even on a fallback). For a package build
+     * (scripts/check-packages.ts) whose `.tsbuildinfo` and declaration
+     * output must keep the same paths from run to run. The whole-program
+     * and per-file checks leave it unset.
+     */
+    outDir?: string;
+    /** See `GenerateOptions.sharedDir`. Only with a stable `outDir`. */
+    sharedDir?: string;
+  },
+): Promise<PreparedTsgoProject | Extract<TsgoVerdict, { kind: "fallback" }>> {
   // Toolchain: the platform binary and @types/node, through Deno's npm cache.
   let tscBin = Deno.env.get("TSGO_BIN") ?? "";
   if (!tscBin) {
@@ -879,41 +1112,100 @@ export async function runTsgoCheck(opts: RunTsgoCheckOptions): Promise<TsgoVerdi
   if (denoTypes.code !== 0) return { kind: "fallback", reason: "`deno types` failed" };
 
   const repoRoot = Deno.realPathSync(opts.repoRoot ?? Deno.cwd());
-  const outDir = Deno.realPathSync(await Deno.makeTempDir({ prefix: "check-tsgo-" }));
+  const stableOutDir = opts.outDir !== undefined;
+  if (stableOutDir) Deno.mkdirSync(opts.outDir!, { recursive: true });
+  const outDir = Deno.realPathSync(
+    stableOutDir ? opts.outDir! : await Deno.makeTempDir({ prefix: "check-tsgo-" }),
+  );
+  try {
+    const project = generateTsgoProject({
+      info: mergeInfos([...opts.infos, { npmPackages: typesNodeInfo.npmPackages }]),
+      repoRoot,
+      outDir,
+      sharedDir: opts.sharedDir,
+      denoCompilerOptions: readDenoCompilerOptions(repoRoot),
+      denoTypes: denoTypes.stdout,
+      typesNodeId,
+    });
+    return { tscBin, repoRoot, outDir, project };
+  } catch (err) {
+    if (!stableOutDir) await Deno.remove(outDir, { recursive: true }).catch(() => {});
+    // A generator failure is this tool's problem, not a type error: give
+    // no verdict and let the caller run `deno check`.
+    return {
+      kind: "fallback",
+      reason: `could not generate the project: ${err instanceof Error ? err.message : String(err)}`
+        .slice(0, 500),
+    };
+  }
+}
+
+/**
+ * Type-check a resolved graph with the native compiler. Env knobs:
+ * `TSGO_BIN` (local compiler binary), `CHECK_TSGO_CHECKERS` (thread count),
+ * `CHECK_TSGO_KEEP=1` (keep the generated project for debugging).
+ * `CHECK_TSGO_AVAILABLE_MB` is read by `scripts/check-project.ts`, which
+ * passes the result in as `availableMb`.
+ */
+export async function runTsgoCheck(opts: RunTsgoCheckOptions): Promise<TsgoVerdict> {
+  const startedMs = Date.now();
+  const pre = tsgoPreflight(opts.infos);
+  if (pre) return pre;
+  let plan = planTsgoMemory(opts.localFileCount, opts.availableMb, {
+    singleThreaded: opts.singleThreaded,
+  });
+  // Within TSGO_AFTER_WAIT_STRETCH_FRACTION of the single-threaded estimate:
+  // run single-threaded anyway (see the constants for why the fallback is worse).
+  if (
+    plan.kind === "insufficient" &&
+    opts.availableMb >= plan.estimateMb * TSGO_AFTER_WAIT_STRETCH_FRACTION
+  ) {
+    opts.log(
+      `tsgo engine: ${
+        Math.round(opts.availableMb)
+      }MB available is under the ~${plan.estimateMb}MB single-threaded estimate but within ${
+        Math.round((1 - TSGO_AFTER_WAIT_STRETCH_FRACTION) * 100)
+      }%; running single-threaded (the deno engine cannot finish this graph)`,
+    );
+    plan = { kind: "single-threaded", estimateMb: plan.estimateMb };
+  }
+  if (plan.kind === "insufficient") {
+    return {
+      kind: "fallback",
+      reason: `~${plan.estimateMb}MB needed for ${opts.localFileCount} files, ${
+        Math.round(opts.availableMb)
+      }MB available`,
+      insufficientMemory: true,
+    };
+  }
+
+  const prepared = await prepareTsgoProject({ ...opts, outDir: opts.incrementalDir });
+  if ("kind" in prepared) return prepared;
+  const { tscBin, repoRoot, outDir, project } = prepared;
+  const incremental = opts.incrementalDir !== undefined;
   const keep = Deno.env.get("CHECK_TSGO_KEEP") === "1";
   try {
-    let project: GeneratedProject;
-    try {
-      project = generateTsgoProject({
-        info: mergeInfos([...opts.infos, { npmPackages: typesNodeInfo.npmPackages }]),
-        repoRoot,
-        outDir,
-        denoCompilerOptions: readDenoCompilerOptions(repoRoot),
-        denoTypes: denoTypes.stdout,
-        typesNodeId,
-      });
-    } catch (err) {
-      // A generator failure is this tool's problem, not a type error: give
-      // no verdict and let the caller run `deno check`.
-      return {
-        kind: "fallback",
-        reason: `could not generate the project: ${
-          err instanceof Error ? err.message : String(err)
-        }`.slice(0, 500),
-      };
-    }
     const threads = Deno.env.get("CHECK_TSGO_CHECKERS");
     const args = ["-p", project.tsconfigPath, "--pretty", "false"];
+    if (incremental) {
+      args.push("--incremental", "--tsBuildInfoFile", join(outDir, "check.tsbuildinfo"));
+    }
     if (threads) args.push("--checkers", threads);
     else if (plan.kind === "single-threaded") args.push("--singleThreaded");
     opts.log(
       `tsgo engine: TypeScript ${TS_NATIVE_VERSION} over ${project.localFiles.length} local file(s), ${project.pathCount} mapped specifier(s), ${
         threads ? `${threads} checker(s)` : plan.kind
-      } (~${plan.estimateMb}MB est., ${Math.round(opts.availableMb)}MB available)`,
+      } (~${plan.estimateMb}MB est., ${Math.round(opts.availableMb)}MB available)${
+        incremental ? `, incremental in ${outDir}` : ""
+      }`,
     );
     const result = await opts.run(tscBin, args);
     if (result.signal) {
-      return { kind: "fallback", reason: `native tsc was killed by ${result.signal} (memory?)` };
+      return {
+        kind: "fallback",
+        reason: `native tsc was killed by ${result.signal} (memory?)`,
+        signal: result.signal,
+      };
     }
     const all = parseTscDiagnostics(result.stdout + "\n" + result.stderr);
     const kept = filterLikeDeno(all, {
@@ -946,6 +1238,227 @@ export async function runTsgoCheck(opts: RunTsgoCheckOptions): Promise<TsgoVerdi
       return { kind: "type-errors", diagnostics: kept, files, seconds };
     }
     return { kind: "ok", localFiles: project.localFiles.length, seconds };
+  } finally {
+    // The incremental dir is never removed: the next run reuses it.
+    if (!incremental) {
+      if (keep) opts.log(`kept the generated project at ${outDir}`);
+      else await Deno.remove(outDir, { recursive: true }).catch(() => {});
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Per-file check (check:touched): the compiler's API, not `tsc -p`
+// ---------------------------------------------------------------------------
+//
+// WHY (docs/typecheck-cost-2026-11-25.md, quick win 1a). `tsc -p` checks the
+// body of every file in the program. Almost half the repo can reach one
+// 2,247-file import cycle, so a one-file `check:touched` on any of those
+// files checked ~5,179 file bodies: ~100 s and 5.3GB on the CI runner, 88%
+// of the instantiations of the full main.ts check. An editor does something
+// cheaper: it builds the program (parse + bind every file in the closure,
+// which is seconds) and then asks the checker for the diagnostics of ONE
+// file. The checker then resolves only the declarations that file reaches.
+// Measured with the tsc 5.9 API: 0.1 to 2.4 s per file after the program
+// build.
+//
+// HOW. TypeScript 7.0.2 ships an API client (`typescript/unstable/async`)
+// that starts the native compiler as `tsc --api --async` and talks JSON-RPC
+// over its stdio. `scripts/lib/tsgo-file-diagnostics.ts` uses it: open the
+// generated project (the SAME tsconfig `runTsgoCheck` would pass to
+// `tsc -p`), then request syntactic + semantic diagnostics file by file. It
+// runs as its own `deno run --no-config --no-lock` process so the API
+// package never enters this repo's deno.json import map or deno.lock, and
+// its JSON lines come back on stdout.
+//
+// WHAT IT DOES NOT SEE. Only the requested files are checked. An error that
+// a change causes in some OTHER file (a caller of a changed signature) is
+// found only when that caller is requested too: the caller passes the
+// direct importers of the touched files (capped). Anything beyond that is
+// the nightly full check's job, which stays `tsc -p` over main.ts and is the
+// source of truth.
+
+/**
+ * Memory the per-file check is planned at: the native compiler holding the
+ * parsed + bound program (no full check, so few types), plus the types the
+ * requested files create (at most 1 + MAX_TOUCHED_IMPORTERS files per run).
+ *
+ * Measured on the CI runner, typecheck-cost run 45681911698 (2026-11-25),
+ * compiler peak RSS with 2 to 26 requested files:
+ *   3,982 local files 1,370MB | 3,998 1,495MB | 4,036 1,584MB |
+ *   4,162 1,527MB | 5,197 1,668MB
+ * and on gcp-ops-1 (8 vCPU, more checker threads): 4,310 files 1,743MB.
+ * The fit 1,000 + 0.2MB per local file is above every reading (1,796 to
+ * 2,039MB for those sizes) and gives ~2,190MB for the whole 5,938-file graph.
+ * The measured peak is printed on every run (`compiler peak RSS`), so a
+ * drift shows up in any check:touched log.
+ */
+export function estimateTsgoProgramMb(localFiles: number): number {
+  return 1000 + Math.round(localFiles * 0.2);
+}
+
+export interface RunTsgoFileCheckOptions {
+  /** Graphs whose union is the program (touched files + importer closure). */
+  infos: DenoInfo[];
+  /** Repo-relative files to request diagnostics for, in order. */
+  checkFiles: string[];
+  /** Local files in the program (sizes the memory plan). */
+  localFileCount: number;
+  availableMb: number;
+  run: CommandRunner;
+  log: (message: string) => void;
+  /** Defaults to the current directory. */
+  repoRoot?: string;
+}
+
+/** One JSON line from `tsgo-file-diagnostics.ts`. */
+export type FileDiagnosticsEvent =
+  | { phase: "program"; ms: number; sourceFiles: number }
+  | {
+    phase: "file";
+    file: string;
+    ms: number;
+    diagnostics: TscDiagnostic[];
+    missing?: true;
+  }
+  | { phase: "program-diagnostics"; ms?: number; diagnostics: TscDiagnostic[] }
+  | { phase: "done"; tsgoPeakRssMb: number | null; ms: number }
+  | { phase: "error"; message: string };
+
+/** Parse the subprocess stdout; non-JSON lines (warnings) are skipped. */
+export function parseFileDiagnosticsEvents(stdout: string): FileDiagnosticsEvent[] {
+  const out: FileDiagnosticsEvent[] = [];
+  for (const line of stdout.split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("{")) continue;
+    try {
+      const ev = JSON.parse(t);
+      if (ev && typeof ev.phase === "string") out.push(ev as FileDiagnosticsEvent);
+    } catch {
+      // not one of ours
+    }
+  }
+  return out;
+}
+
+/**
+ * Type-check only `opts.checkFiles` inside the program built from
+ * `opts.infos`. Same verdict shape and the same Deno-style filtering as
+ * `runTsgoCheck`; a `fallback` means no verdict (the caller decides what to
+ * run instead).
+ */
+export async function runTsgoFileCheck(opts: RunTsgoFileCheckOptions): Promise<TsgoVerdict> {
+  const startedMs = Date.now();
+  const pre = tsgoPreflight(opts.infos);
+  if (pre) return pre;
+  const estimateMb = estimateTsgoProgramMb(opts.localFileCount);
+  if (opts.availableMb < estimateMb) {
+    return {
+      kind: "fallback",
+      reason: `per-file check: ~${estimateMb}MB needed for a ${opts.localFileCount}-file program, ${
+        Math.round(opts.availableMb)
+      }MB available`,
+      insufficientMemory: true,
+    };
+  }
+  const prepared = await prepareTsgoProject(opts);
+  if ("kind" in prepared) return prepared;
+  const { tscBin, repoRoot, outDir, project } = prepared;
+  const keep = Deno.env.get("CHECK_TSGO_KEEP") === "1";
+  try {
+    const request = {
+      version: TS_NATIVE_VERSION,
+      tscBin,
+      tsconfigPath: project.tsconfigPath,
+      repoRoot,
+      files: opts.checkFiles.map((f) => f.startsWith("/") ? f : `${repoRoot}/${f}`),
+    };
+    const requestPath = `${outDir}/file-check-request.json`;
+    Deno.writeTextFileSync(requestPath, JSON.stringify(request));
+    const script = new URL("./tsgo-file-diagnostics.ts", import.meta.url).pathname;
+    opts.log(
+      `tsgo per-file: TypeScript ${TS_NATIVE_VERSION} API, program of ${project.localFiles.length} local file(s), diagnostics for ${opts.checkFiles.length} file(s) (~${estimateMb}MB est., ${
+        Math.round(opts.availableMb)
+      }MB available)`,
+    );
+    // --no-config/--no-lock: the API package is fetched through Deno's npm
+    // cache like the compiler binary, never through this repo's lock file.
+    const result = await opts.run("deno", [
+      "run",
+      "--no-config",
+      "--no-lock",
+      "--allow-read",
+      "--allow-run",
+      "--allow-env",
+      "--allow-sys",
+      script,
+      requestPath,
+    ]);
+    if (result.signal) {
+      return {
+        kind: "fallback",
+        reason: `the per-file checker was killed by ${result.signal} (memory?)`,
+        signal: result.signal,
+      };
+    }
+    const events = parseFileDiagnosticsEvents(result.stdout);
+    const error = events.find((e) => e.phase === "error");
+    const done = events.find((e) => e.phase === "done");
+    if (error || !done || result.code !== 0) {
+      return {
+        kind: "fallback",
+        reason: `per-file checker gave no verdict (exit ${result.code}): ${
+          error?.phase === "error" ? error.message : (result.stderr || result.stdout).slice(-500)
+        }`.slice(0, 800),
+      };
+    }
+    const all: TscDiagnostic[] = [];
+    for (const e of events) {
+      if (e.phase === "file") {
+        if (e.missing) {
+          return {
+            kind: "fallback",
+            reason: `${e.file} is not in the generated program`,
+          };
+        }
+        all.push(...e.diagnostics);
+        opts.log(`  ${e.file}: ${e.ms}ms, ${e.diagnostics.length} diagnostic(s) before filtering`);
+      } else if (e.phase === "program") {
+        opts.log(`  program built in ${e.ms}ms (${e.sourceFiles} source files incl. npm/lib)`);
+      } else if (e.phase === "program-diagnostics") {
+        all.push(...e.diagnostics);
+        if (e.ms !== undefined) opts.log(`  program diagnostics in ${e.ms}ms`);
+      }
+    }
+    const kept = filterLikeDeno(all, {
+      repoRoot,
+      generatedRoot: outDir,
+      resolve: (f) => new URL(f, `file://${repoRoot}/`).pathname,
+    });
+    const globalDiags = kept.filter((d) => d.file === null);
+    if (globalDiags.length > 0) {
+      // Same rule as runTsgoCheck: a diagnostic with no file is a problem in
+      // the generated project, never a type-error verdict.
+      return {
+        kind: "fallback",
+        reason: `generated project has config error(s): ${
+          globalDiags.map((d) => d.text).join(" | ").slice(0, 500)
+        }`,
+      };
+    }
+    const seconds = Math.round((Date.now() - startedMs) / 100) / 10;
+    if (done.phase === "done") {
+      opts.log(
+        `tsgo per-file: done in ${seconds}s, compiler peak RSS ${
+          done.tsgoPeakRssMb === null ? "unknown (no /proc)" : `${done.tsgoPeakRssMb}MB`
+        }`,
+      );
+    }
+    if (kept.length > 0) {
+      const files = [...new Set(kept.map((d) => d.file!))].sort();
+      return { kind: "type-errors", diagnostics: kept, files, seconds };
+    }
+    return { kind: "ok", localFiles: opts.checkFiles.length, seconds };
   } finally {
     if (keep) opts.log(`kept the generated project at ${outDir}`);
     else await Deno.remove(outDir, { recursive: true }).catch(() => {});

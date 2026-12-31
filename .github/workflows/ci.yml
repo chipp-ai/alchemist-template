@@ -25,6 +25,8 @@ jobs:
   deno-version:
     name: Deno Version
     runs-on: ubuntu-latest
+    outputs:
+      has_old_urls: ${{ steps.old_urls_check.outputs.present }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +40,15 @@ jobs:
         if: startsWith(github.repository, 'chipp-ai/alchemist-template')
         run: ./scripts/check-deno-version.sh --platform
 
+      - name: Check whether this project has migrated old URLs
+        id: old_urls_check
+        run: |
+          if [ -f chipp/site-migration/old-urls.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
@@ -48,13 +59,32 @@ jobs:
         with:
           deno-version-file: .dvmrc
 
-      # Native TypeScript 7 engine (scripts/check-types.ts), then Deno's own
-      # checker on the same files. A pass on one and a failure on the other is
-      # engine drift and fails this job either way.
+      - name: Cache Deno dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/deno
+          key: deno-cache-${{ runner.os }}-${{ hashFiles('deno.lock', '.dvmrc') }}
+          restore-keys: |
+            deno-cache-${{ runner.os }}-
+
+      # Incremental tsgo build info: re-checks only files whose graph changed
+      # since the last cached run on this repo.
+      - name: Cache tsgo incremental state
+        uses: actions/cache@v4
+        with:
+          path: .scratch/tsgo-incremental/*/check.tsbuildinfo
+          key: tsgo-incremental-v1-${{ runner.os }}-${{ hashFiles('deno.lock', '.dvmrc') }}-${{ github.sha }}
+          restore-keys: |
+            tsgo-incremental-v1-${{ runner.os }}-${{ hashFiles('deno.lock', '.dvmrc') }}-
+
+      # Native TypeScript 7 engine (scripts/check-types.ts). Parity against
+      # Deno's slower V8 checker runs on the template repo itself so generated
+      # apps stay fast.
       - name: Check types
         run: deno task check
 
       - name: Check types (deno check parity)
+        if: startsWith(github.repository, 'chipp-ai/alchemist-template')
         run: CHECK_ENGINE=deno deno task check
 
   lint:
@@ -62,13 +92,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - uses: denoland/setup-deno@v2
         with:
           deno-version-file: .dvmrc
 
+      - name: Cache Deno dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/deno
+          key: deno-cache-${{ runner.os }}-${{ hashFiles('deno.lock', '.dvmrc') }}
+          restore-keys: |
+            deno-cache-${{ runner.os }}-
+
       - name: Lint
         run: deno lint
+
+      - name: Strict-type added-line lint
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          BASE="${PR_BASE:-${PUSH_BEFORE:-}}"
+          if [ -n "$BASE" ] && ! [[ "$BASE" =~ ^0+$ ]]; then
+            git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null 2>&1 || git fetch --no-tags --depth=1 origin "$BASE" || true
+            deno run --no-check --no-lock --allow-read --allow-run=git scripts/check-strict-types.ts --base "$BASE" --head HEAD
+          else
+            deno run --no-check --no-lock --allow-read --allow-run=git scripts/check-strict-types.ts
+          fi
 
       # Still on the template stack? Same script the Chipp build runs
       # (docs/conventions/stack-and-conformance.md). Direct deno run, so the
@@ -87,24 +140,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Look up passed landing build with these inputs
+        id: landing_pass
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .scratch/landing-pass
+          key: landing-pass-v1-${{ hashFiles('landing/**', 'web/src/design/**', 'chipp/**', '.github/workflows/ci.yml') }}
+          lookup-only: true
+
       - uses: actions/setup-node@v4
+        if: steps.landing_pass.outputs.cache-hit != 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: landing/package-lock.json
 
-      - run: npm ci --no-audit --no-fund
-      - run: npm test
+      - if: steps.landing_pass.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+      - if: steps.landing_pass.outputs.cache-hit != 'true'
+        run: npm test
       - name: Build and check AEO rules
+        if: steps.landing_pass.outputs.cache-hit != 'true'
         run: npm run build
+      - name: Record passed landing inputs
+        if: steps.landing_pass.outputs.cache-hit != 'true'
+        working-directory: .
+        run: mkdir -p .scratch/landing-pass && echo ok > .scratch/landing-pass/ok
+      - name: Save passed landing inputs
+        if: steps.landing_pass.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .scratch/landing-pass
+          key: landing-pass-v1-${{ hashFiles('landing/**', 'web/src/design/**', 'chipp/**', '.github/workflows/ci.yml') }}
 
   old-urls:
     # A migrated site keeps every old URL working. When Chipp imported an old
     # site it wrote chipp/site-migration/old-urls.json; this job builds the
     # landing site, starts the app, and runs `deno task check:old-urls`:
-    # every old path must answer 200, or 301/302 to a 200. A project that
-    # was not migrated has no such file and the job passes at once.
+    # every old path must answer 200, or 301/302 to a 200. Non-migrated
+    # projects skip this job entirely so they never boot a Postgres container.
     name: Old URLs (site migration)
+    needs: [deno-version]
+    if: needs.deno-version.outputs.has_old_urls == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -159,7 +238,15 @@ jobs:
 
       - name: Run migrations
         if: steps.migrated.outputs.present == 'true'
-        run: deno run --allow-net --allow-env --allow-read --allow-write=.scratch/logs db/migrate.ts
+        run: |
+          if command -v psql >/dev/null 2>&1; then
+            psql "$DATABASE_URL" \
+              -c "ALTER DATABASE app_test SET synchronous_commit = off" \
+              -c "ALTER SYSTEM SET checkpoint_timeout = '30min'" \
+              -c "ALTER SYSTEM SET max_wal_size = '4GB'" \
+              -c "SELECT pg_reload_conf()" || true
+          fi
+          deno run --allow-net --allow-env --allow-read --allow-write=.scratch/logs db/migrate.ts
 
       - name: Start the app
         if: steps.migrated.outputs.present == 'true'
@@ -209,10 +296,26 @@ jobs:
         with:
           deno-version-file: .dvmrc
 
+      - name: Cache Deno dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/deno
+          key: deno-cache-${{ runner.os }}-${{ hashFiles('deno.lock', '.dvmrc') }}
+          restore-keys: |
+            deno-cache-${{ runner.os }}-
+
       - name: Run migrations
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test
-        run: deno run --allow-net --allow-env --allow-read db/migrate.ts
+        run: |
+          if command -v psql >/dev/null 2>&1; then
+            psql "$DATABASE_URL" \
+              -c "ALTER DATABASE app_test SET synchronous_commit = off" \
+              -c "ALTER SYSTEM SET checkpoint_timeout = '30min'" \
+              -c "ALTER SYSTEM SET max_wal_size = '4GB'" \
+              -c "SELECT pg_reload_conf()" || true
+          fi
+          deno run --allow-net --allow-env --allow-read db/migrate.ts
 
       - name: Clean test schemas
         # Mirrors the `test:clean-schemas` prefix on every local `test*`
@@ -245,7 +348,7 @@ jobs:
     name: Build Docker Image
     runs-on: ubuntu-latest
     needs: [typecheck, test, landing, old-urls]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging'
+    if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging') && needs.typecheck.result == 'success' && needs.test.result == 'success' && needs.landing.result == 'success' && (needs.old-urls.result == 'success' || needs.old-urls.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v4
 
